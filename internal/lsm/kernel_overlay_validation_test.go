@@ -23,7 +23,17 @@ import (
 	"testing"
 )
 
-const overlayfsSuperMagic = 0x794c7630
+const (
+	overlayfsSuperMagic = 0x794c7630
+	ext4SuperMagic      = 0xef53
+)
+
+// blockRootfsEnv set to "block" lets the gate run these cases on an ext4
+// rootfs: the block-device root an Apple `container` micro-VM boots from
+// (#260). Every expected outcome holds on a plain filesystem too; only the
+// copy-up path is not exercised there. Without it a non-overlay rootfs fails
+// the gate, so the Docker gate can never pass these cases vacuously.
+const blockRootfsEnv = "LEASH_KERNEL_LOAD_ROOTFS"
 
 type overlayRootCases struct {
 	defaultDenyFile string // image file under no rule (default deny)
@@ -71,15 +81,19 @@ func (o overlayRootCases) policy() []string {
 	return []string{"deny file.open:rw " + o.forbiddenWrite}
 }
 
-// prepare fails the gate when the rootfs is not overlayfs: these cases must
-// not pass vacuously on a plain filesystem.
+// prepare fails the gate when the rootfs is not overlayfs (or, with
+// blockRootfsEnv=block, ext4): these cases must not pass vacuously.
 func (o overlayRootCases) prepare(t *testing.T) {
 	t.Helper()
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs("/", &fs); err != nil {
 		t.Fatalf("statfs /: %v", err)
 	}
-	if fs.Type != overlayfsSuperMagic {
+	switch {
+	case fs.Type == overlayfsSuperMagic:
+	case fs.Type == ext4SuperMagic && os.Getenv(blockRootfsEnv) == "block":
+		t.Logf("rootfs is ext4 (%s=block): running the rootfs cases without overlay copy-up", blockRootfsEnv)
+	default:
 		t.Fatalf("container rootfs is not overlayfs (magic %#x); run via scripts/verify-lsm-kernel-load.sh with an overlay storage driver", fs.Type)
 	}
 	for _, file := range []string{o.defaultDenyFile, o.forbiddenWrite, o.readForbidden, o.permittedLower, o.renameSource, o.linkSource} {
