@@ -1,0 +1,21 @@
+# Spike 2 (#262): one Apple container running systemd as its PID 1, so the
+# unchanged `leash` native launcher (systemd box + netns + leashd --host +
+# hardened workload) runs inside it. The kernel comes from build-kernel.sh.
+FROM docker.io/library/debian:trixie
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        systemd systemd-sysv dbus iproute2 iptables nftables util-linux \
+        ca-certificates curl procps netcat-openbsd python3 strace; \
+    rm -rf /var/lib/apt/lists/*; \
+    # Units that make no sense in a container.
+    systemctl mask getty.target console-getty.service serial-getty@.service \
+        systemd-udevd.service systemd-udevd-control.socket systemd-udevd-kernel.socket \
+        systemd-firstboot.service systemd-logind.service systemd-modules-load.service \
+        sys-kernel-config.mount sys-kernel-debug.mount; \
+    # The unprivileged user the workload drops to.
+    useradd -m -u 1000 -s /bin/bash agent
+
+STOPSIGNAL SIGRTMIN+3
+CMD ["/lib/systemd/systemd"]
