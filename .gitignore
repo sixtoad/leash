@@ -44,3 +44,6 @@ scratch-native-poc/
 # SwiftPM build output (swift test --package-path mac-leash)
 /mac-leash/.build/
 /mac-leash/.swiftpm/
+
+# Local build outputs (scripts/apple-container kernel, logs)
+/.cache/
