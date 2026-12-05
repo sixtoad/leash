@@ -7,7 +7,7 @@
 # Environment:
 #   KERNEL_VERSION   kernel.org release (default: the version container 1.7.1 ships)
 #   APPLE_CONFIG_REF apple/containerization commit for config-arm64
-#   BUILD_IMAGE      build container image (default: debian:trixie)
+#   BUILD_IMAGE      build container image (default: docker.io/library/debian:trixie)
 #   BUILD_CPUS / BUILD_MEMORY  VM resources for the build
 set -euo pipefail
 
@@ -16,7 +16,7 @@ HERE="$ROOT/scripts/apple-container"
 OUT="${1:-$ROOT/.cache/apple-container}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.18.56}"
 APPLE_CONFIG_REF="${APPLE_CONFIG_REF:-2f947e76143c79e94fa5403ac74ff8d9bd9f0319}"
-BUILD_IMAGE="${BUILD_IMAGE:-debian:trixie}"
+BUILD_IMAGE="${BUILD_IMAGE:-docker.io/library/debian:trixie}"
 BUILD_CPUS="${BUILD_CPUS:-6}"
 BUILD_MEMORY="${BUILD_MEMORY:-8g}"
 

@@ -29,7 +29,7 @@ cp -R "$ROOT/internal/lsm" "$STAGE/internal/"
 container run --rm --cpus 4 --memory 4g \
   -e GO_VERSION="$GO_VERSION" -e BPF2GO_VERSION="$BPF2GO_VERSION" \
   -v "$STAGE:/workspace" -w /workspace \
-  ubuntu:noble bash -c '
+  docker.io/library/ubuntu:noble bash -c '
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

@@ -11,7 +11,7 @@
 #                boots with lsm=lockdown,capability,landlock,yama,apparmor,
 #                which overrides CONFIG_LSM, so the default appends the same
 #                list plus bpf (the last lsm= wins). Set to "" to omit it.
-#   SPIKE_IMAGE  guest image (default: debian:trixie-slim)
+#   SPIKE_IMAGE  guest image (default: docker.io/library/debian:trixie-slim)
 #   CAPS         --cap-add value (default: ALL; container has no --privileged)
 # Exits 0 only on "--- PASS: TestKernelLoadAllModulesWithExecRule"; an
 # LSM-INERT skip is a failure here.
@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT="$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)"
 HERE="$ROOT/scripts/apple-container"
 KERNEL="${1:-$(ls -t "$ROOT"/.cache/apple-container/vmlinux-*-leash 2>/dev/null | head -1)}"
-SPIKE_IMAGE="${SPIKE_IMAGE:-debian:trixie-slim}"
+SPIKE_IMAGE="${SPIKE_IMAGE:-docker.io/library/debian:trixie-slim}"
 CAPS="${CAPS:-ALL}"
 KERNEL_ARGS="${KERNEL_ARGS-lsm=lockdown,capability,landlock,yama,apparmor,bpf}"
 
