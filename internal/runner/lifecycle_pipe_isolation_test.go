@@ -85,9 +85,11 @@ func TestLifecyclePipeRefusesStderrAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := os.Stderr
-	os.Stderr = out
-	defer func() { os.Stderr = old; _ = out.Close(); finish() }()
+	// Stand in for stderr through the hook: assigning os.Stderr races with
+	// goroutines that other tests in this package leave reading it.
+	old := lifecycleStdio
+	lifecycleStdio = func() []*os.File { return []*os.File{os.Stdin, os.Stdout, out} }
+	defer func() { lifecycleStdio = old; _ = out.Close(); finish() }()
 	alias, err := openLifecycleOutput(path)
 	if alias != nil {
 		_ = alias.Close()

@@ -8,6 +8,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// lifecycleStdio lists the descriptors the FIFO must not alias. A variable so
+// tests can substitute one without swapping the process-wide os.Stderr, which
+// goroutines from other tests read concurrently.
+var lifecycleStdio = func() []*os.File { return []*os.File{os.Stdin, os.Stdout, os.Stderr} }
+
 // Walk creates this host-only FIFO outside the workspace. A separate transport
 // prevents optional output from filling or locking ordinary stderr, including
 // when a later cleanup diagnostic is required. Never fall back to stdio.
@@ -36,7 +41,7 @@ func openLifecycleOutput(path string) (*os.File, error) {
 		_ = f.Close()
 		return nil, errors.New("optional telemetry pipe replaced or unsafe")
 	}
-	for _, stdio := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+	for _, stdio := range lifecycleStdio() {
 		info, err := stdio.Stat()
 		if err == nil && os.SameFile(opened, info) {
 			_ = f.Close()

@@ -82,12 +82,65 @@ and `CONFIG_DEBUG_INFO_BTF`:
   Docker on shares and unreliable file-change notifications.
 - **Boot** is about 1–2 s once the images are local (17 s on first use).
 
+## Spike 2 result (2026-12-05): leashd and the workload in one container
+
+`scripts/apple-container/spike2/run.sh` (#262) boots one Apple container on
+the #260 kernel whose PID 1 is systemd, and runs the **unchanged** Linux
+native runtime inside it (`leash --runtime native --user agent`): a systemd
+box cgroup, a network namespace with veth + NAT egress, leashd `--host`
+(eBPF LSM + MITM proxy) entered into that namespace, and the workload
+hardened by `leash --harden-exec`. Inside the container `leash doctor`
+reports the native runtime READY. All gated checks pass:
+
+| Area | Result |
+|---|---|
+| Hardening | workload runs as `agent`; CapEff and CapBnd empty, no_new_privs, seccomp filter; own cgroup and PID namespace; leashd not visible |
+| Files and exec | permitted read/write, forbidden world-readable file denied, write outside the workspace denied and leaves no file, a forbidden binary refused (**exec denial**, not asserted in #260) |
+| Isolation from leashd | `bpf()` refused (EPERM); cgroup escape and cgroup creation refused; `unshare -U` and `mount` refused; leashd's state dir and CA key unreadable; leashd's Control UI and proxy ports refused (EACCES) |
+| Layer 2 | DNS through the netns resolvers; HTTPS to the permitted host through the Leash MITM CA; denied host refused; direct-IP egress denied |
+| The Mac | the container network's gateway (`192.168.65.1`, the Mac) is governed by the connect policy (EACCES on 22/53/80) |
+| Fail closed | SIGKILL to leashd under a running workload: within seconds the workload is gone, the box unit and the netns are removed |
+
+### Findings
+
+- **`/proc/sys` is mounted read-only** (the OCI default), and there is no
+  `--sysctl` option. The native egress needs `net.ipv4.ip_forward`; without
+  it leash falls back to LSM-only. With `CAP_SYS_ADMIN` in the VM,
+  `mount -o remount,rw /proc/sys` works; the Apple launcher must do it.
+- **`container exec` is outside the box.** A process started by
+  `container exec` lands in the container's init cgroup as root with every
+  capability: unenforced (it reads the forbidden file). That is the host
+  side, like `docker exec` into Docker's leash container, not a workload
+  escape. Consequence: leash must attach interactive shells through its own
+  launcher into the box, never through `container exec`.
+- **systemd as the container's PID 1 works**: the container process is PID 1
+  of its own PID namespace (Apple's `vminitd` is outside), so systemd boots
+  with `--tmpfs /run --tmpfs /tmp`. The native launcher then needs no change.
+  The integration does not have to keep systemd (see Next steps).
+- **leashd's log** (`/tmp/leash-native-leashd-*.log`) is world-readable and
+  outlives the run. It holds run metadata, not secrets. Native mode on any
+  Linux host does the same; not Apple-specific.
+
+### Reproduce
+
+```bash
+scripts/apple-container/build-kernel.sh     # once (#260)
+scripts/apple-container/spike2/run.sh       # ~2 min; exits 0 only on PASS
+```
+
 ## Next steps
 
-1. Single-VM launch mode: the leash entrypoint supervises the VM, mounts
-   securityfs/tracefs, creates the workload's child cgroup and network
-   namespace, attaches the LSM and runs the proxy, then starts the workload.
-2. `--runtime apple`: run/inspect/exec, mounts, environment, the kernel and
-   `--kernel-arg lsm=…,bpf`, `--cap-add ALL`.
+1. **In-container launcher.** Reuse the native launcher inside the
+   container. Spike 2 used systemd only to create and reap the box; an
+   arbitrary agent image has no systemd, so the box should come from a
+   plain cgroup-v2 directory with leash as the container's PID 1
+   (supervisor, reaper, fail-closed on exit). Everything else (netns egress,
+   leashd `--host`, `--harden-exec`) is reused as is. Also: remount
+   `/proc/sys` read-write, mount securityfs/tracefs.
+2. **`--runtime apple` on the Mac** (Go, `internal/runner`): drives the
+   `container` CLI: the kernel and `--kernel-arg lsm=…,bpf`, `--cap-add ALL`,
+   tmpfs mounts, the project share, the policy; attaches the interactive tty
+   through leash into the box, never `container exec`. A Go e2e test replaces
+   `spike2/run.sh`.
 3. Ship the kernel (release artifact, `container system kernel set` or
    `--kernel`), and `leash doctor` checks: CLI version, kernel, active `bpf`.
