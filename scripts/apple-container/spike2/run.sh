@@ -19,7 +19,7 @@ ROOT="$(git -C "$(dirname "$0")/../.." rev-parse --show-toplevel)"
 HERE="$ROOT/scripts/apple-container/spike2"
 KERNEL="${1:-$(ls -t "$ROOT"/.cache/apple-container/vmlinux-*-leash 2>/dev/null | head -1)}"
 NAME="${SPIKE_CONTAINER:-leash-spike2}"
-IMAGE="${SPIKE_IMAGE:-leash-spike2:latest}"
+IMAGE="${SPIKE_IMAGE:-localhost/leash-spike2:latest}"
 LSM_ARG="lsm=lockdown,capability,landlock,yama,apparmor,bpf"
 
 log() { printf 'spike2: %s\n' "$*" >&2; }
