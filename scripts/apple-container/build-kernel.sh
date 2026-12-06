@@ -50,3 +50,8 @@ container run --rm \
 
 cp "$SPEC/out/"* "$OUT/"
 log "kernel: $OUT/vmlinux-${KERNEL_VERSION}-leash"
+# Where `leash --runtime apple` looks for it (under $HOME: the VM runtime can
+# read it there).
+mkdir -p "$STAGE_ROOT/kernels"
+cp "$OUT/vmlinux-${KERNEL_VERSION}-leash" "$STAGE_ROOT/kernels/"
+log "installed for --runtime apple: $STAGE_ROOT/kernels/vmlinux-${KERNEL_VERSION}-leash"

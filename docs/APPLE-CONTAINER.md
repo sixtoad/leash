@@ -159,10 +159,65 @@ The image still needs the host tools the native runtime calls: `ip`,
 may lack them; step 2 has to provide them (a static toolbox mounted next to
 the leash binary, or Go replacements).
 
+## `--runtime apple` (2026-12-06)
+
+Step 2: on the Mac, `leash --runtime apple` is a front end
+(`internal/runner/runtime_apple.go`). Enforcement is the Linux native runtime,
+inside the VM:
+
+```
+container run --rm -i [-t] --kernel <vmlinux> --kernel-arg lsm=…,bpf --cap-add ALL \
+  --tmpfs /run --tmpfs /tmp --mount <run dir>:/leash-run:ro -v <project>:<project> -w <project> \
+  <derived image> /opt/leash/bin/leash --guest-init -- \
+  --runtime native --user leash-agent --policy /leash-run/policy.cedar -- <command>
+```
+
+- **Derived image**, built once per agent image digest, leash binary and
+  toolbox, and cached as `localhost/leash-apple-run:<hash>`: `FROM <agent
+  image>` plus `/opt/leash` (the Linux leash binary and the toolbox) plus a
+  `leash-agent` user at uid 1000. If the image already has a uid-1000 user,
+  that user's home is reused (e.g. `node`). Only POSIX `sh`, `grep`, `mkdir`
+  and `chown` are assumed in the image.
+- **Toolbox** (`internal/runner/appleassets/toolbox.Containerfile`): `ip`,
+  `iptables` (nft), `sysctl`, `nsenter`, `unshare`, `mount` from Alpine,
+  relinked with patchelf to a private musl loader and libraries in
+  `/opt/leash/lib`, so they run in any distro. `--guest-init` puts
+  `/opt/leash/bin` first on PATH.
+- **Inputs**: the kernel from `$LEASH_APPLE_KERNEL` or the newest
+  `~/Library/Caches/leash/apple-container/kernels/vmlinux-*-leash`
+  (`build-kernel.sh` installs it there); the guest binary from
+  `$LEASH_APPLE_GUEST_LEASH` or `leash-linux-arm64` next to `leash`.
+- **Exit status and TTY**: the command's exit code is leash's. On a terminal
+  the session is `-i -t` and the workload gets the tty.
+- **Project share**: the project is shared at the same path. macOS refuses
+  VM shares from external volumes; leash recognises the failure and explains
+  the fix (move the project under `$HOME`, or give `container-runtime-linux`
+  Full Disk Access; the Full Disk Access route is untested).
+
+Verified on this Mac with `debian:trixie-slim`, `alpine:3.22` and
+`node:22-slim`:
+- the workload ran as uid 1000 with no capabilities, in
+  `0::/leash-native-<box>`;
+- forbidden read, write outside the project, forbidden exec and direct IP
+  were denied;
+- HTTP to the permitted host worked, and the project write landed on the
+  Mac;
+- exit codes 7 (non-tty) and 3 (tty) propagated.
+
+A warm run takes about 12 s.
+
+Open:
+- **Control UI**: leashd prints the netns address inside the VM, which the
+  Mac cannot reach yet; it needs forwarding from the VM's address.
+- **Distribution**: the kernel and `leash-linux-arm64` are local builds
+  (step 3).
+- **No end-to-end test in CI**: GitHub's macOS runners can't run Apple
+  containers, so the e2e stays a local script.
+
 ## Next steps
 
 1. ~~**In-container launcher.**~~ Done (above).
-2. **`--runtime apple` on the Mac** (Go, `internal/runner`): drives the
+2. ~~**`--runtime apple` on the Mac**~~ Done (above), except the Control UI. Was: drives the
    `container` CLI: the kernel and `--kernel-arg lsm=…,bpf`, `--cap-add ALL`,
    tmpfs mounts, the project share, the policy, and `leash --guest-init` as
    the entrypoint; provides the host tools the image lacks; attaches the

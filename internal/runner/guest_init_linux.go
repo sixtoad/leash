@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -59,7 +60,7 @@ func GuestInitMain(args []string) int {
 	}
 	proc, err := os.StartProcess(self, append([]string{self}, args...), &os.ProcAttr{
 		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
-		Env:   os.Environ(),
+		Env:   guestEnv(os.Environ()),
 		Sys:   attr,
 	})
 	if err != nil {
@@ -169,4 +170,28 @@ func remountWritable(path string) error {
 		return err2
 	}
 	return nil
+}
+
+// guestToolsDir holds the host tools --runtime apple adds to an agent image
+// (appleassets/toolbox.Containerfile); the native runtime finds them on PATH.
+const guestToolsDir = "/opt/leash/bin"
+
+// guestEnv puts guestToolsDir first on PATH when the image has it.
+func guestEnv(env []string) []string {
+	if fi, err := os.Stat(guestToolsDir); err != nil || !fi.IsDir() {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	found := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			kv = "PATH=" + guestToolsDir + ":" + strings.TrimPrefix(kv, "PATH=")
+			found = true
+		}
+		out = append(out, kv)
+	}
+	if !found {
+		out = append(out, "PATH="+guestToolsDir+":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	}
+	return out
 }

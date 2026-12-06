@@ -382,6 +382,11 @@ func execute(cmdName string, args []string) error {
 
 	opts.envVars = resolveEnvVars(opts.envVars, configEnv, opts.subcommand)
 
+	// --runtime apple is a front end: enforcement runs in the VM (runtime_apple.go).
+	if cfg.runtime == appleRuntimeName {
+		return runApple(opts, cfg, os.Stdout, os.Stderr)
+	}
+
 	rt, err := newRuntime(cfg.runtime)
 	if err != nil {
 		return err
@@ -578,7 +583,7 @@ Flags:
   --container-name <name>         Force the exact agent container name (no sanitization, no collision suffix; leash container becomes <name>-leash).
   --pin-network-host <name>       Freeze an exact hostname to target IPv4 answers before enforcement (repeatable; Linux Docker only).
   --network <name>                Attach the agent container to a docker network (e.g. a compose network). The leash container follows it automatically.
-  --runtime <docker|podman>       Container runtime CLI to drive (defaults to docker).
+  --runtime <docker|podman|apple> Container runtime CLI to drive (defaults to docker); apple: an Apple container micro-VM on macOS.
   --selinux <auto|relabel|disable>  (container, SELinux hosts) How the agent container reaches the project and agent config mounts. auto (default) refuses when they are not labelled for containers; relabel adds :z to them (persistent container_file_t label); disable runs the agent container with label=disable (leash enforcement unchanged, no SELinux confinement). Also LEASH_SELINUX.
   --login-shell                   (container) Run the command via a login shell (<shell> -lc), sourcing /etc/profile. Default is a non-login shell (-c), which preserves the image's ENV PATH. Native always uses a login shell.
   --cpus <n>                      (container) CPU limit for the target container, e.g. 1.5. Also LEASH_CPUS or [leash.resources] cpus.
@@ -1952,9 +1957,16 @@ func (r *runner) startContainers(ctx context.Context) error {
 			}
 		}
 	}
-	r.diagnosticf("Target logs: docker logs -f %s\n", r.cfg.targetContainer)
-	r.diagnosticf("Leash logs: docker logs -f %s\n", r.cfg.leashContainer)
-	r.diagnosticf("Stop everything with: docker rm -f %s %s\n\n", r.cfg.targetContainer, r.cfg.leashContainer)
+	if r.usingNativeRuntime() {
+		// No containers: leashd logs to a file, and the workload is this
+		// process's child (Ctrl-C stops it).
+		r.diagnosticf("Leash logs: %s\n\n", nativeLauncher{r: r}.leashdLogPath())
+	} else {
+		engine := r.rt().Name()
+		r.diagnosticf("Target logs: %s logs -f %s\n", engine, r.cfg.targetContainer)
+		r.diagnosticf("Leash logs: %s logs -f %s\n", engine, r.cfg.leashContainer)
+		r.diagnosticf("Stop everything with: %s rm -f %s %s\n\n", engine, r.cfg.targetContainer, r.cfg.leashContainer)
+	}
 
 	runCmd := shellQuote(r.opts.command)
 
