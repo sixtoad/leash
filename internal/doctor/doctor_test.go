@@ -26,7 +26,7 @@ import (
 func readyHost() Host {
 	return Host{
 		GOOS:            "linux",
-		HasSystemd:      true,
+		HasNativeBox:    true,
 		EUID:            0,
 		CapBPF:          true,
 		CapNetAdmin:     true,
@@ -62,7 +62,7 @@ func TestEvaluateMatrix(t *testing.T) {
 		},
 		{
 			name:            "no systemd",
-			host:            func(h Host) Host { h.HasSystemd = false; return h },
+			host:            func(h Host) Host { h.HasNativeBox = false; return h },
 			wantNative:      StatusUnavailable,
 			wantContainer:   StatusReady,
 			wantVerdict:     StatusReady,
@@ -183,7 +183,7 @@ func TestEvaluateMatrix(t *testing.T) {
 			// The exit-code contract from issue #23: neither runtime usable.
 			name: "both unusable",
 			host: func(h Host) Host {
-				h.HasSystemd = false
+				h.HasNativeBox = false
 				h.ContainerEngine = ""
 				return h
 			},
@@ -493,7 +493,7 @@ func TestTextMirrorsJSON(t *testing.T) {
 			name: "nothing works",
 			host: func() Host {
 				h := readyHost()
-				h.HasSystemd = false
+				h.HasNativeBox = false
 				h.ContainerEngine = ""
 				return h
 			}(),
@@ -566,7 +566,7 @@ func (a hostAxes) host() Host {
 	}
 	return Host{
 		GOOS:                 a.goos,
-		HasSystemd:           a.systemd,
+		HasNativeBox:         a.systemd,
 		EUID:                 a.euid,
 		CapBPF:               a.capBPF,
 		CapNetAdmin:          a.capNetAdmin,
@@ -706,7 +706,7 @@ func TestEvaluateAxisMatrix(t *testing.T) {
 			wantContainer: StatusReady,
 			wantVerdict:   StatusReady,
 			wantExit:      exitReady,
-			wantSubstr:    []string{"requires systemd"},
+			wantSubstr:    []string{"needs a cgroup box"},
 		},
 		{
 			name: "linux root systemd caps, LSM active, docker daemon UNREACHABLE",

@@ -97,6 +97,8 @@ func main() {
 			os.Exit(doctor.Main(args[2:], os.Stdout, os.Stderr))
 		case "--native-holder": // internal: the native box holder, bound to the owning leash's lifetime (#158).
 			os.Exit(runner.NativeHolderMain(args[2:]))
+		case "--guest-init": // internal: leash as PID 1 of a single-container VM (Apple container, #262): prepare the guest, run leash, reap.
+			os.Exit(runner.GuestInitMain(args[2:]))
 		case "--native-reap-box": // internal: reap one native box whose owning leash died (#158).
 			os.Exit(runner.NativeReapBoxMain(args[2:]))
 		case "--container-watch": // internal: removes a container run's containers once the leash that owns them is gone (#201).

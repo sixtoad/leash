@@ -128,19 +128,45 @@ scripts/apple-container/build-kernel.sh     # once (#260)
 scripts/apple-container/spike2/run.sh       # ~2 min; exits 0 only on PASS
 ```
 
+## Leash as PID 1, no systemd (2026-12-06)
+
+Step 1 of the integration: the native runtime no longer needs systemd.
+
+- **cgroupfs box backend** (`internal/runner/native_box.go`). Where systemd
+  is not the running init (no `/run/systemd/system`) and leash is root with
+  a writable cgroup2, the box is `/sys/fs/cgroup/<box>`, created by leash.
+  A detached `leash --native-holder <pid> <start> <box>` takes systemd's
+  part: when the owning leash dies it kills the box (`cgroup.kill`) and reaps
+  the netns, egress, files and record. `LEASH_NATIVE_BOX=systemd|cgroupfs`
+  forces a backend. Hosts running systemd are unchanged.
+- **`leash --guest-init -- <leash args>`** is the container's PID 1. It
+  remounts `/proc/sys` read-write, mounts cgroup2, securityfs, tracefs and
+  bpffs where missing, runs leash as its child (own process group,
+  foreground on a tty), forwards SIGTERM/SIGHUP/SIGINT/SIGQUIT, reaps
+  orphans, and exits with leash's status, which stops the container.
+
+`scripts/apple-container/guest-init/run.sh` validates it in a
+`debian:trixie-slim` image without systemd:
+
+| Check | Result |
+|---|---|
+| spike 2 probe, leash as PID 1 | 31/31 pass, workload in `0::/leash-native-work-<n>` |
+| SIGKILL leashd under a workload | workload killed (fail-closed), container stopped |
+| SIGKILL leash itself (PID 1 is `tail`) | holder killed the workload; box cgroup, netns and record gone |
+
+The image still needs the host tools the native runtime calls: `ip`,
+`iptables`, `sysctl`, `nsenter`/`unshare`/`mount`. An arbitrary agent image
+may lack them; step 2 has to provide them (a static toolbox mounted next to
+the leash binary, or Go replacements).
+
 ## Next steps
 
-1. **In-container launcher.** Reuse the native launcher inside the
-   container. Spike 2 used systemd only to create and reap the box; an
-   arbitrary agent image has no systemd, so the box should come from a
-   plain cgroup-v2 directory with leash as the container's PID 1
-   (supervisor, reaper, fail-closed on exit). Everything else (netns egress,
-   leashd `--host`, `--harden-exec`) is reused as is. Also: remount
-   `/proc/sys` read-write, mount securityfs/tracefs.
+1. ~~**In-container launcher.**~~ Done (above).
 2. **`--runtime apple` on the Mac** (Go, `internal/runner`): drives the
    `container` CLI: the kernel and `--kernel-arg lsm=…,bpf`, `--cap-add ALL`,
-   tmpfs mounts, the project share, the policy; attaches the interactive tty
-   through leash into the box, never `container exec`. A Go e2e test replaces
-   `spike2/run.sh`.
+   tmpfs mounts, the project share, the policy, and `leash --guest-init` as
+   the entrypoint; provides the host tools the image lacks; attaches the
+   interactive tty through leash into the box, never `container exec`. A Go
+   e2e test replaces the shell harnesses.
 3. Ship the kernel (release artifact, `container system kernel set` or
    `--kernel`), and `leash doctor` checks: CLI version, kernel, active `bpf`.

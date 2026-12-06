@@ -1,0 +1,17 @@
+# leash --guest-init (#262 next step): an Apple container with NO systemd.
+# leash itself is PID 1 and builds the native box directly in cgroupfs. The
+# packages are the host tools the native runtime calls (ip, iptables, sysctl,
+# nsenter/unshare/mount) plus what the probe uses.
+FROM docker.io/library/debian:trixie-slim
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        iproute2 iptables procps util-linux \
+        ca-certificates curl python3 strace; \
+    rm -rf /var/lib/apt/lists/*; \
+    useradd -m -u 1000 -s /bin/bash agent; \
+    install -d -o agent -g agent /home/agent/work; \
+    echo secret > /etc/leash-spike-secret; chmod 0644 /etc/leash-spike-secret
+
+WORKDIR /home/agent/work

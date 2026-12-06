@@ -6,8 +6,9 @@ import (
 )
 
 // When --runtime native is selected (the default on Linux), enforcement runs
-// leashd as a host process against a systemd-scope cgroup + a named network
-// namespace. That requires Linux, systemd, and root — root creates the netns and
+// leashd as a host process against a box cgroup (built by systemd, or directly
+// in cgroupfs where systemd is not the init — see native_box.go) + a named
+// network namespace. That requires Linux, a box backend, and root — root creates the netns and
 // attaches the eBPF LSM. This preflight is the runtime-selection analog of the
 // eBPF-LSM preflight (lsm_preflight.go) and the macOS ES/NE preflight: detect the
 // prerequisite and surface it with advice.
@@ -21,19 +22,20 @@ import (
 type nativeViability int
 
 const (
-	nativeViable    nativeViability = iota // Linux + systemd + root — native can enforce
+	nativeViable    nativeViability = iota // Linux + box backend + root — native can enforce
 	nativeNotLinux                         // the container-free Linux backend does not apply
-	nativeNoSystemd                        // systemd-run/systemctl unavailable
+	nativeNoSystemd                        // no box backend: no running systemd, and no root-writable cgroup2
 	nativeNeedsRoot                        // no root: can't create the netns or attach the LSM
 )
 
 // classifyNativeRuntime is pure so the viability policy is unit-testable without
 // a real host.
-func classifyNativeRuntime(goosName string, hasSystemd bool, euid int) nativeViability {
+// hasBox: a box backend is available (see chooseCgroupfsBox).
+func classifyNativeRuntime(goosName string, hasBox bool, euid int) nativeViability {
 	if goosName != "linux" {
 		return nativeNotLinux
 	}
-	if !hasSystemd {
+	if !hasBox {
 		return nativeNoSystemd
 	}
 	if euid != 0 {
@@ -48,8 +50,8 @@ func nativeRuntimeAdvice(v nativeViability) string {
 		return `the native (container-free) runtime requires Linux.
 Use --runtime docker (or --runtime podman); on macOS, native enforcement is the separate --darwin mode.`
 	case nativeNoSystemd:
-		return `the native runtime requires systemd (systemd-run/systemctl) to build the cgroup box.
-Use --runtime docker (or --runtime podman).`
+		return `the native runtime needs a cgroup box: systemd as the running init (systemd-run/systemctl), or root with a writable cgroup v2 hierarchy at /sys/fs/cgroup.
+Run as root on a cgroup v2 host, or use --runtime docker (or --runtime podman).`
 	case nativeNeedsRoot:
 		return `native enforcement requires root: it creates the workload's network namespace and attaches the eBPF LSM.
 Re-run with sudo, or use --runtime docker (or --runtime podman) for a rootless container-based run.`
@@ -68,17 +70,13 @@ func decideNativeRuntime(v nativeViability) error {
 }
 
 // NativeRuntimeAdvice reports why the native runtime cannot enforce on a host
-// described by (goosName, hasSystemd, euid), or "" when it can. It is the
+// described by (goosName, hasBox, euid), or "" when it can. It is the
 // exported seam for `leash doctor` (internal/doctor) and stays pure, so the
 // self-check states the same prerequisites — and the same remedies — that a
 // real `--runtime native` start enforces via decideNativeRuntime.
-func NativeRuntimeAdvice(goosName string, hasSystemd bool, euid int) string {
-	return nativeRuntimeAdvice(classifyNativeRuntime(goosName, hasSystemd, euid))
+func NativeRuntimeAdvice(goosName string, hasBox bool, euid int) string {
+	return nativeRuntimeAdvice(classifyNativeRuntime(goosName, hasBox, euid))
 }
-
-// HostHasSystemd exports the systemd probe for `leash doctor`, so the
-// self-check looks for the same binaries the native launcher needs.
-func HostHasSystemd() bool { return hostHasSystemd() }
 
 func hostHasSystemd() bool {
 	if _, err := exec.LookPath("systemd-run"); err != nil {

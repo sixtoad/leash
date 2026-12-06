@@ -68,7 +68,7 @@ func ProbeWithOptions(opts ProbeOptions) Host {
 
 	h := Host{
 		GOOS:            runtime.GOOS,
-		HasSystemd:      runner.HostHasSystemd(),
+		HasNativeBox:    runner.HostHasNativeBox(),
 		EUID:            os.Geteuid(),
 		CapBPF:          capBPF,
 		CapNetAdmin:     capNetAdmin,

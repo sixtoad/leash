@@ -28,8 +28,11 @@ import (
 
 // nativeBoxState is the on-disk record of one native box.
 type nativeBoxState struct {
-	Name        string `json:"name"`
-	Unit        string `json:"unit"`
+	Name string `json:"name"`
+	Unit string `json:"unit"`
+	// Cgroup is the box cgroup the cgroupfs backend created ("" under systemd,
+	// which owns the unit's cgroup).
+	Cgroup      string `json:"cgroup,omitempty"`
 	UserManager bool   `json:"user_manager,omitempty"`
 	// Netns is the named network namespace (and egress) this run created; ""
 	// when the run had no Layer-2 netns (rootless).
@@ -186,6 +189,11 @@ var signalProc = func(pid int, sig syscall.Signal) error { return syscall.Kill(p
 // the temp work dir, and finally the record itself. Best-effort and bounded by
 // ctx; every step tolerates the resource already being gone.
 func reapNativeBox(ctx context.Context, dir string, st nativeBoxState, leashdWait time.Duration) {
+	// Fail closed first: nothing in the box may outlive its owner while the
+	// rest is reaped (systemd does this itself when the holder unit stops).
+	if st.Cgroup != "" && isCgroupfsBoxPath(st.Cgroup) {
+		_ = killCgroup(st.Cgroup)
+	}
 	if st.LeashdPID > 0 && procIdentityAlive(st.LeashdPID, st.LeashdStart, st.BootID) {
 		deadline := time.Now().Add(leashdWait)
 		for time.Now().Before(deadline) && procIdentityAlive(st.LeashdPID, st.LeashdStart, st.BootID) {
@@ -207,6 +215,9 @@ func reapNativeBox(ctx context.Context, dir string, st nativeBoxState, leashdWai
 	if st.Unit != "" {
 		_, _ = hostOutput(ctx, "systemctl", append(append([]string{}, userFlag...), "stop", "--no-block", st.Unit)...)
 		_, _ = hostOutput(ctx, "systemctl", append(append([]string{}, userFlag...), "reset-failed", st.Unit)...)
+	}
+	if st.Cgroup != "" && isCgroupfsBoxPath(st.Cgroup) {
+		_ = removeCgroupfsBox(st.Cgroup, 5*time.Second)
 	}
 	for _, f := range st.Files {
 		if safeReapPath(f) {
