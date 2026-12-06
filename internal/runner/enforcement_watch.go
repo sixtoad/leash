@@ -157,7 +157,7 @@ func (n nativeLauncher) watchNativeEnforcement(ctx context.Context) <-chan struc
 		// Record the reason before the kill so the run's result can never
 		// miss it (the workload's exit races this goroutine otherwise).
 		n.r.enforcementLost.set(errors.New(msg))
-		if !killCgroup(cgroupPath) {
+		if !killCgroup(cgroupPath) && !n.cgroupfsBox() {
 			killCtx, cancel := context.WithTimeout(cleanupContext(ctx), 5*time.Second)
 			_, _ = hostOutput(killCtx, "systemctl", append(n.userFlag(), "kill", "--signal=SIGKILL", n.unitName())...)
 			cancel()

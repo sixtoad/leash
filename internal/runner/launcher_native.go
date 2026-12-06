@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -113,6 +114,9 @@ func (n nativeLauncher) Provision(ctx context.Context, stopSignal string) (strin
 	if reaped := reapStaleNativeBoxesIn(ctx, nativeStateDir(n.useUserManager())); len(reaped) > 0 {
 		n.r.debugf("native: reaped stale boxes from dead runs: %s", strings.Join(reaped, ", "))
 	}
+	if n.cgroupfsBox() {
+		return n.provisionCgroupfs(ctx)
+	}
 	// Clear any stale unit from a crashed prior run (best-effort).
 	n.stopUnit(ctx, unit)
 
@@ -135,7 +139,54 @@ func (n nativeLauncher) Provision(ctx context.Context, stopSignal string) (strin
 		return "", fmt.Errorf("native: read holder cgroup for %q: %w", unit, err)
 	}
 	cgroupPath := filepath.Join("/sys/fs/cgroup", rel)
+	n.provisionNetns(ctx)
+	n.r.debugf("native box ready: unit=%s cgroup=%s", unit, cgroupPath)
+	return cgroupPath, nil
+}
 
+// provisionCgroupfs builds the box without systemd (see native_box.go): the
+// box cgroup directly under /sys/fs/cgroup, and a detached holder that kills
+// and reaps the box if this leash dies before Remove runs.
+func (n nativeLauncher) provisionCgroupfs(ctx context.Context) (string, error) {
+	cgroupPath := cgroupfsBoxPath(n.boxBaseName())
+	if err := createCgroupfsBox(cgroupPath); err != nil {
+		return "", fmt.Errorf("native: create box cgroup %s: %w", cgroupPath, err)
+	}
+	n.recordBoxState()
+	if err := n.startCgroupfsHolder(); err != nil {
+		_ = removeCgroupfsBox(cgroupPath, 2*time.Second)
+		n.removeBoxState()
+		return "", fmt.Errorf("native: start box holder: %w", err)
+	}
+	n.provisionNetns(ctx)
+	n.r.debugf("native box ready: cgroup=%s (cgroupfs, no systemd)", cgroupPath)
+	return cgroupPath, nil
+}
+
+// startCgroupfsHolder starts `leash --native-holder <pid> <start> <box>` in its
+// own session, outside the box: it outlives a SIGKILLed leash and then kills
+// the box and reaps it — the part systemd plays for the systemd backend.
+func (n nativeLauncher) startCgroupfsHolder() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	argv := n.holderArgv(self, nil)
+	if argv[0] != self {
+		return errors.New("cannot determine this leash's process identity")
+	}
+	cmd := exec.Command(self, append(argv[1:], n.boxBaseName())...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }() // reap it if it ever exits while we run
+	return nil
+}
+
+// provisionNetns adds the Layer-2 netns with egress when privileged, degrading
+// the run to LSM-only if that fails.
+func (n nativeLauncher) provisionNetns(ctx context.Context) {
 	if nativeLayer2Enabled && !n.useUserManager() {
 		if err := n.addNetns(ctx); err != nil {
 			// Egress setup failed — degrade this run to LSM-only rather than trap
@@ -148,9 +199,14 @@ func (n nativeLauncher) Provision(ctx context.Context, stopSignal string) (strin
 	} else {
 		n.r.debugf("native box: LSM-only (rootless or Layer 2 disabled)")
 	}
+}
 
-	n.r.debugf("native box ready: unit=%s cgroup=%s", unit, cgroupPath)
-	return cgroupPath, nil
+// cgroupfsBox reports whether this host builds the box directly in cgroupfs
+// rather than through systemd. A host with no usable backend never gets this
+// far (Preflight refuses it), so it keeps the systemd path.
+func (n nativeLauncher) cgroupfsBox() bool {
+	c, ok := nativeBoxSelection()
+	return c && ok
 }
 
 // StartEnforcement runs leashd host mode (leash --daemon --host) inside the
@@ -851,7 +907,13 @@ func (n nativeLauncher) Remove(ctx context.Context) error {
 		_, _ = hostOutput(ctx, "ip", "netns", "del", n.netnsName())
 		_ = os.Remove(n.userReadableCACert())
 	}
-	n.stopUnit(ctx, n.unitName())
+	if n.cgroupfsBox() {
+		if err := removeCgroupfsBox(cgroupfsBoxPath(n.boxBaseName()), 5*time.Second); err != nil {
+			n.r.debugf("native: remove box cgroup: %v", err)
+		}
+	} else {
+		n.stopUnit(ctx, n.unitName())
+	}
 	n.removeBoxState()
 	return nil
 }
@@ -870,7 +932,11 @@ func (n nativeLauncher) forceRemove(ctx context.Context) {
 		_, _ = hostOutput(ctx, "ip", "netns", "del", n.netnsName())
 		_ = os.Remove(n.userReadableCACert())
 	}
-	_, _ = hostOutput(ctx, "systemctl", append(n.userFlag(), "stop", "--no-block", n.unitName())...)
+	if n.cgroupfsBox() {
+		_ = removeCgroupfsBox(cgroupfsBoxPath(n.boxBaseName()), time.Second)
+	} else {
+		_, _ = hostOutput(ctx, "systemctl", append(n.userFlag(), "stop", "--no-block", n.unitName())...)
+	}
 	_ = os.Remove(n.leashdLogPath())
 	if n.r.cfg.workDirIsTemp && safeReapPath(n.r.cfg.workDir) {
 		_ = os.RemoveAll(n.r.cfg.workDir)
@@ -933,6 +999,10 @@ func (n nativeLauncher) boxState() nativeBoxState {
 		Files:       []string{n.leashdLogPath()},
 	}
 	st.OwnerStart, _ = procStartTime(st.OwnerPID)
+	if n.cgroupfsBox() {
+		st.Unit = ""
+		st.Cgroup = cgroupfsBoxPath(n.boxBaseName())
+	}
 	if nativeLayer2Enabled && !n.useUserManager() {
 		st.Netns = n.netnsName()
 		st.Files = append(st.Files, n.userReadableCACert())
@@ -1187,10 +1257,16 @@ func (n nativeLauncher) Preflight() error {
 	if nativeRootWithoutDropTarget(os.Geteuid(), n.r.cfg.dropUser, os.Getenv("SUDO_USER")) {
 		return fmt.Errorf("refusing to run the workload as root: pass --user <name> to drop to a non-root user, or --user root to run as root deliberately. (Invoked directly as root without sudo, so there is no $SUDO_USER to drop to.)")
 	}
-	return decideNativeRuntime(classifyNativeRuntime(goos(), hostHasSystemd(), os.Geteuid()))
+	_, hasBox := nativeBoxSelection()
+	return decideNativeRuntime(classifyNativeRuntime(goos(), hasBox, os.Geteuid()))
 }
 
-func (n nativeLauncher) RequiredCommands() []string { return []string{"systemd-run", "systemctl"} }
+func (n nativeLauncher) RequiredCommands() []string {
+	if n.cgroupfsBox() {
+		return nil
+	}
+	return []string{"systemd-run", "systemctl"}
+}
 
 // EnsureNotRunning is a no-op: Provision clears any stale box (systemd unit).
 func (n nativeLauncher) EnsureNotRunning(ctx context.Context) error { return nil }

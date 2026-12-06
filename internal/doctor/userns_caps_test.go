@@ -85,7 +85,7 @@ func TestProbeCapsUnknownInUserNamespace(t *testing.T) {
 
 func TestNamespacedCapsAreNotReadyAndSayWhy(t *testing.T) {
 	h := Host{
-		GOOS: "linux", HasSystemd: true, EUID: 0,
+		GOOS: "linux", HasNativeBox: true, EUID: 0,
 		CapsKnown: false, CapsNamespaced: true,
 		BPFLSM: runner.LSMActive,
 	}

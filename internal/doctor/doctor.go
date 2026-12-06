@@ -31,9 +31,9 @@ import (
 // Host is the set of facts a readiness decision is made from. Probe() fills it
 // from the live machine; tests fill it by hand.
 type Host struct {
-	GOOS       string // runtime.GOOS
-	HasSystemd bool   // systemd-run + systemctl on PATH
-	EUID       int    // effective uid of this process
+	GOOS         string // runtime.GOOS
+	HasNativeBox bool   // a native box backend: running systemd, or root + writable cgroup2
+	EUID         int    // effective uid of this process
 
 	// CapBPF/CapNetAdmin are the effective capabilities leash's native path
 	// needs: CAP_BPF to load and attach the LSM programs, CAP_NET_ADMIN to
@@ -300,7 +300,7 @@ func evaluateNative(h Host) NativeReport {
 	// is the right shape here too: on a non-Linux host the systemd and root
 	// questions are meaningless.
 	rootBlocked := false
-	if advice := runner.NativeRuntimeAdvice(h.GOOS, h.HasSystemd, h.EUID); advice != "" {
+	if advice := runner.NativeRuntimeAdvice(h.GOOS, h.HasNativeBox, h.EUID); advice != "" {
 		n.Issues = append(n.Issues, advice)
 		rootBlocked = true
 	}
