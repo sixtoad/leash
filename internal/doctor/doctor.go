@@ -98,6 +98,10 @@ type Host struct {
 	// Access. It is filled only on macOS, and its Checked field says so — see
 	// darwin.go, which is where every macOS decision lives.
 	Darwin DarwinHost
+
+	// Apple holds the --runtime apple facts (Apple container on macOS/arm64),
+	// including the guest leash's doctor report from a probe VM — see apple.go.
+	Apple runner.AppleProbe
 }
 
 // Status is the three-state readiness of one runtime. Two states were not
@@ -188,6 +192,7 @@ type Report struct {
 	Native    NativeReport    `json:"native"`
 	Container ContainerReport `json:"container"`
 	Darwin    DarwinReport    `json:"darwin"`
+	Apple     AppleReport     `json:"apple"`
 	Unchecked []Unchecked     `json:"unchecked"`
 
 	// DefaultRuntime is the runtime a bare `leash run` selects on this build
@@ -273,6 +278,7 @@ func Evaluate(h Host) Report {
 		Native:         evaluateNative(h),
 		Container:      evaluateContainer(h),
 		Darwin:         evaluateDarwin(h),
+		Apple:          evaluateApple(h),
 		Unchecked:      unchecked(h),
 		DefaultRuntime: strings.TrimSpace(h.DefaultRuntime),
 	}
@@ -362,7 +368,7 @@ func evaluateContainer(h Host) ContainerReport {
 	c := ContainerReport{Issues: []string{}}
 	engine := strings.TrimSpace(h.ContainerEngine)
 	if engine == "" {
-		c.Issues = append(c.Issues, "no docker/podman on PATH: install a container engine, or use the native runtime (Linux + systemd + root).")
+		c.Issues = append(c.Issues, "no docker/podman on PATH: install a container engine, or use the native runtime (Linux, root).")
 		return c
 	}
 	// Copied into a local so the pointer never aliases the caller's Host.
@@ -588,7 +594,7 @@ func unchecked(h Host) []Unchecked {
 // named separately, by defaultRuntimeNote.
 func (r Report) Verdict() Status {
 	best := r.Native.Status
-	for _, s := range []Status{r.Container.Status, r.Darwin.Status} {
+	for _, s := range []Status{r.Container.Status, r.Darwin.Status, r.Apple.Status} {
 		if s > best {
 			best = s
 		}
@@ -630,6 +636,7 @@ type jsonReport struct {
 	Native         jsonNative    `json:"native"`
 	Container      jsonContainer `json:"container"`
 	Darwin         jsonDarwin    `json:"darwin"`
+	Apple          jsonApple     `json:"apple"`
 	Unchecked      []Unchecked   `json:"unchecked"`
 	DefaultRuntime string        `json:"default_runtime"`
 }
@@ -667,6 +674,19 @@ type jsonDarwin struct {
 	Issues          []string     `json:"issues"`
 }
 
+// jsonApple mirrors AppleReport, with Ready derived.
+type jsonApple struct {
+	Checked          bool            `json:"checked"`
+	Status           Status          `json:"status"`
+	Ready            bool            `json:"ready"`
+	CLIVersion       string          `json:"cli_version"`
+	Kernel           string          `json:"kernel"`
+	GuestLeash       string          `json:"guest_leash"`
+	LSMBPF           runner.LSMState `json:"lsm_bpf"`
+	LSMBPFAttachable lsm.AttachState `json:"lsm_bpf_attachable"`
+	Issues           []string        `json:"issues"`
+}
+
 // MarshalJSON renders the document consumers parse.
 func (r Report) MarshalJSON() ([]byte, error) {
 	return json.Marshal(jsonReport{
@@ -698,6 +718,17 @@ func (r Report) MarshalJSON() ([]byte, error) {
 			Components:      strings0(r.Darwin.Components),
 			LeashCLI:        r.Darwin.LeashCLI,
 			Issues:          strings0(r.Darwin.Issues),
+		},
+		Apple: jsonApple{
+			Checked:          r.Apple.Checked,
+			Status:           r.Apple.Status,
+			Ready:            r.Apple.Ready(),
+			CLIVersion:       r.Apple.CLIVersion,
+			Kernel:           r.Apple.Kernel,
+			GuestLeash:       r.Apple.GuestLeash,
+			LSMBPF:           r.Apple.LSMBPF,
+			LSMBPFAttachable: r.Apple.LSMBPFAttachable,
+			Issues:           strings0(r.Apple.Issues),
 		},
 		Unchecked:      unchecked0(r.Unchecked),
 		DefaultRuntime: r.DefaultRuntime,
@@ -750,6 +781,16 @@ func (r *Report) UnmarshalJSON(data []byte) error {
 			LeashCLI:        doc.Darwin.LeashCLI,
 			Issues:          strings0(doc.Darwin.Issues),
 		},
+		Apple: AppleReport{
+			Checked:          doc.Apple.Checked,
+			Status:           doc.Apple.Status,
+			CLIVersion:       doc.Apple.CLIVersion,
+			Kernel:           doc.Apple.Kernel,
+			GuestLeash:       doc.Apple.GuestLeash,
+			LSMBPF:           doc.Apple.LSMBPF,
+			LSMBPFAttachable: doc.Apple.LSMBPFAttachable,
+			Issues:           strings0(doc.Apple.Issues),
+		},
 		Unchecked:      unchecked0(doc.Unchecked),
 		DefaultRuntime: doc.DefaultRuntime,
 	}
@@ -795,6 +836,7 @@ func (r Report) Text() string {
 	writeIssues(&b, r.Container.Issues)
 
 	writeDarwinSection(&b, r.Darwin)
+	writeAppleSection(&b, r.Apple)
 
 	if len(r.Unchecked) > 0 {
 		b.WriteString("\nnot checked by doctor:\n")
@@ -827,7 +869,7 @@ func (r Report) Text() string {
 // when a runtime it describes is the one degrading.
 func degradedResult(r Report) string {
 	lines := []string{"result: DEGRADED — this machine can run workloads, but no runtime enforces every layer."}
-	if r.Native.Status == StatusDegraded || r.Container.Status == StatusDegraded {
+	if r.Native.Status == StatusDegraded || r.Container.Status == StatusDegraded || r.Apple.Status == StatusDegraded {
 		lines = append(lines, "        "+layer1Consequence)
 	}
 	if r.Darwin.Status == StatusDegraded {
@@ -871,6 +913,8 @@ func (r Report) statusOf(name string) (s Status, known bool) {
 		return r.Container.Status, true
 	case "darwin":
 		return r.Darwin.Status, true
+	case "apple":
+		return r.Apple.Status, true
 	default:
 		return StatusUnavailable, false
 	}

@@ -5,18 +5,14 @@
 #
 # Usage: build-kernel.sh [out-dir]     (default: .cache/apple-container)
 # Environment:
-#   KERNEL_VERSION   kernel.org release (default: the version container 1.7.1 ships)
-#   APPLE_CONFIG_REF apple/containerization commit for config-arm64
-#   BUILD_IMAGE      build container image (default: docker.io/library/debian:trixie)
+#   KERNEL_VERSION, APPLE_CONFIG_REF, BUILD_IMAGE   override kernel.env
 #   BUILD_CPUS / BUILD_MEMORY  VM resources for the build
 set -euo pipefail
 
 ROOT="$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)"
 HERE="$ROOT/scripts/apple-container"
 OUT="${1:-$ROOT/.cache/apple-container}"
-KERNEL_VERSION="${KERNEL_VERSION:-6.18.56}"
-APPLE_CONFIG_REF="${APPLE_CONFIG_REF:-2f947e76143c79e94fa5403ac74ff8d9bd9f0319}"
-BUILD_IMAGE="${BUILD_IMAGE:-docker.io/library/debian:trixie}"
+source "$HERE/kernel.env"
 BUILD_CPUS="${BUILD_CPUS:-6}"
 BUILD_MEMORY="${BUILD_MEMORY:-8g}"
 
@@ -34,9 +30,7 @@ SPEC="$(mktemp -d "$STAGE_ROOT/leash-kernel-spec.XXXXXX")"
 trap 'rm -rf "$SPEC"' EXIT
 
 log "fetching Apple's kernel config at ${APPLE_CONFIG_REF}"
-curl -fsSL "https://raw.githubusercontent.com/apple/containerization/${APPLE_CONFIG_REF}/kernel/config-arm64" \
-  -o "$SPEC/config-arm64"
-cp "$HERE/kernel-bpf-lsm.config" "$HERE/build-kernel-guest.sh" "$SPEC/"
+kernel_spec "$SPEC"
 # The VM writes into the staging dir, never OUT directly: an OUT on an external volume
 # cannot be shared with the VM (macOS privacy controls).
 mkdir -p "$SPEC/out"

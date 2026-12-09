@@ -91,3 +91,31 @@ func TestTailBuffer(t *testing.T) {
 		t.Fatalf("tail = %q", b.String())
 	}
 }
+
+func TestInstallAppleKernelCopiesOnceAndReplacesChanged(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "vmlinux-6.18.56-leash")
+	if err := os.WriteFile(src, []byte("kernel-a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "kernels")
+	got, err := installAppleKernel(src, dir)
+	if err != nil || got != filepath.Join(dir, "vmlinux-6.18.56-leash") {
+		t.Fatalf("install = %q, %v", got, err)
+	}
+	fi1, _ := os.Stat(got)
+	if _, err := installAppleKernel(src, dir); err != nil {
+		t.Fatal(err)
+	}
+	if fi2, _ := os.Stat(got); !fi2.ModTime().Equal(fi1.ModTime()) {
+		t.Fatal("identical kernel was copied again")
+	}
+	if err := os.WriteFile(src, []byte("kernel-b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installAppleKernel(src, dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(got); string(b) != "kernel-b" {
+		t.Fatalf("changed kernel not replaced: %q", b)
+	}
+}

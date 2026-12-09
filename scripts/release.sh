@@ -10,6 +10,11 @@ RELEASE_SOURCE_OVERRIDE=""
 # Optional remote host for the gates that need an active BPF LSM; see
 # scripts/release-gate-remote.sh. Unset, every gate runs on this host.
 RELEASE_GATE_SSH="${LEASH_RELEASE_GATE_SSH:-}"
+# The --runtime apple VM kernel (vmlinux-*-leash, from
+# scripts/apple-container/build-kernel-docker.sh or build-kernel.sh), shipped in
+# the darwin/arm64 archive. A real release requires it; a dry run without it
+# leaves it out and says so.
+APPLE_KERNEL_DIR="${LEASH_RELEASE_APPLE_KERNEL_DIR:-}"
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
@@ -315,8 +320,25 @@ if [ "$(sha256sum "${LSM_OBJECTS[@]}")" != "$LSM_OBJECT_SUMS" ]; then
   exit 1
 fi
 
+APPLE_KERNEL=""
+if [ -n "$APPLE_KERNEL_DIR" ]; then
+  kernels=("$APPLE_KERNEL_DIR"/vmlinux-*-leash)
+  if [ "${#kernels[@]}" -ne 1 ] || [ ! -s "${kernels[0]}" ]; then
+    printf '%s\n' "release: $APPLE_KERNEL_DIR must hold exactly one vmlinux-*-leash" >&2
+    exit 1
+  fi
+  APPLE_KERNEL="${kernels[0]}"
+elif ((DRY_RUN)); then
+  printf '%s\n' "release: LEASH_RELEASE_APPLE_KERNEL_DIR unset; the dry-run darwin/arm64 archive has no --runtime apple kernel" >&2
+else
+  printf '%s\n' "release: LEASH_RELEASE_APPLE_KERNEL_DIR is required (the --runtime apple VM kernel for the darwin/arm64 archive)" >&2
+  exit 1
+fi
+
 DIST="$TEMP/dist"
 mkdir -p "$DIST"
+# linux/arm64 is built before darwin/arm64: its binary is the guest leash
+# --runtime apple puts in the VM, shipped next to the macOS one.
 for pair in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   os="${pair%/*}"
   arch="${pair#*/}"
@@ -332,8 +354,19 @@ for pair in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
     printf '%s\n' "release: $os/$arch archive does not contain the immutable manager default" >&2
     exit 1
   }
-  tar -C "$DIST" -czf "$DIST/leash_${os}_${arch}.tar.gz" leash
-  rm -f "$DIST/leash"
+  files=(leash)
+  if [ "$pair" = linux/arm64 ]; then
+    cp "$DIST/leash" "$TEMP/leash-linux-arm64"
+  elif [ "$pair" = darwin/arm64 ]; then
+    cp "$TEMP/leash-linux-arm64" "$DIST/leash-linux-arm64"
+    files+=(leash-linux-arm64)
+    if [ -n "$APPLE_KERNEL" ]; then
+      cp "$APPLE_KERNEL" "$DIST/"
+      files+=("$(basename "$APPLE_KERNEL")")
+    fi
+  fi
+  tar -C "$DIST" -czf "$DIST/leash_${os}_${arch}.tar.gz" "${files[@]}"
+  (cd "$DIST" && rm -f "${files[@]}")
 done
 (cd "$DIST" && sha256sum ./*.tar.gz > checksums.txt)
 
@@ -363,6 +396,7 @@ Leash native release from commit \`$COMMIT\`.
 - CLI default: \`$MANAGER_REF\`
 - Manager contract: \`1\`
 - Linux binaries are fully enforcing; macOS binaries drive an installed Leash.app.
+- The macOS Apple-silicon archive also carries \`leash-linux-arm64\` and the VM kernel for \`--runtime apple\` (Apple container; keep them next to \`leash\`, then check with \`leash doctor\`).
 
 The release gate executed the archived Linux CLI with no manager override, the Walk #33 combined policy (migrated to strict Cedar), a named non-root target, and fail-closed LSM enforcement." \
   "$DIST"/*.tar.gz "$DIST/checksums.txt"

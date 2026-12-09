@@ -183,10 +183,11 @@ container run --rm -i [-t] --kernel <vmlinux> --kernel-arg lsm=…,bpf --cap-add
   relinked with patchelf to a private musl loader and libraries in
   `/opt/leash/lib`, so they run in any distro. `--guest-init` puts
   `/opt/leash/bin` first on PATH.
-- **Inputs**: the kernel from `$LEASH_APPLE_KERNEL` or the newest
+- **Inputs**: the kernel from `$LEASH_APPLE_KERNEL`, else one shipped with
+  leash (see "Shipping" below), else the newest
   `~/Library/Caches/leash/apple-container/kernels/vmlinux-*-leash`
   (`build-kernel.sh` installs it there); the guest binary from
-  `$LEASH_APPLE_GUEST_LEASH` or `leash-linux-arm64` next to `leash`.
+  `$LEASH_APPLE_GUEST_LEASH`, else `leash-linux-arm64` shipped with leash.
 - **Exit status and TTY**: the command's exit code is leash's. On a terminal
   the session is `-i -t` and the workload gets the tty.
 - **Project share**: the project is shared at the same path. macOS refuses
@@ -209,10 +210,53 @@ A warm run takes about 12 s.
 Open:
 - **Control UI**: leashd prints the netns address inside the VM, which the
   Mac cannot reach yet; it needs forwarding from the VM's address.
-- **Distribution**: the kernel and `leash-linux-arm64` are local builds
-  (step 3).
+- ~~**Distribution**~~: done in step 3 (below).
 - **No end-to-end test in CI**: GitHub's macOS runners can't run Apple
   containers, so the e2e stays a local script.
+
+## Shipping and `leash doctor` (2026-12-06)
+
+Step 3.
+
+**Release.** `.github/workflows/apple-kernel.yml` builds the VM kernel on a
+native arm64 runner (`scripts/apple-container/build-kernel-docker.sh`: the same
+`kernel.env`, Apple config and `kernel-bpf-lsm.config` as `build-kernel.sh`),
+checks the options leash needs survived `olddefconfig`, and caches the result
+on the recipe. The native release calls it, and `scripts/release.sh` packs
+`leash-linux-arm64` and `vmlinux-<version>-leash` into
+`leash_darwin_arm64.tar.gz` beside `leash`. A real release refuses to publish
+without the kernel. `scripts/leash-install.sh` installs the two files into
+`<prefix>/share/leash` (default `~/.local/share/leash`).
+
+**Lookup.** leash finds them next to its own binary or in
+`<prefix>/share/leash`, after resolving symlinks. A shipped kernel is copied
+into `~/Library/Caches/leash/apple-container/kernels/` first, because the VM
+runtime can always read there. The copy is redone only when the content
+differs.
+
+**`leash doctor`** has an `apple` section (JSON key `apple`, additive). It is
+`checked: false` off macOS on Apple silicon. It is unavailable when any of
+these fails:
+- the `container` CLI is present, at version 1.7.0 or later;
+- `container system status` succeeds;
+- the kernel is found;
+- the guest leash is found.
+
+When all of those pass, doctor boots a probe VM the way a run does: the same
+kernel, `lsm=` argument, capabilities and `--guest-init`, with the guest
+leash shared read-only into `alpine:3.22`. It runs `leash doctor --json` in
+the VM. The section takes that report's native status, `lsm_bpf` and
+`lsm_bpf_attachable`, so "ready" means the eBPF LSM programs actually attached
+under that kernel. This costs about 3 s. `--quick` skips the VM and reports
+degraded (unverified), the same treatment as the attach probe on Linux.
+
+Verified on this Mac:
+- ready, quick, and a missing kernel or guest leash;
+- a release-shaped archive installed with the installer's own steps;
+- `doctor` ready from that install, and a `--runtime apple` run from it
+  (workload in `0::/leash-native-…` as `leash-agent`, exit 7 propagated).
+
+The kernel CI job has not run yet; its first run is on this PR.
 
 ## Next steps
 
@@ -223,5 +267,4 @@ Open:
    the entrypoint; provides the host tools the image lacks; attaches the
    interactive tty through leash into the box, never `container exec`. A Go
    e2e test replaces the shell harnesses.
-3. Ship the kernel (release artifact, `container system kernel set` or
-   `--kernel`), and `leash doctor` checks: CLI version, kernel, active `bpf`.
+3. ~~Ship the kernel and `leash doctor` checks~~ Done (above).
