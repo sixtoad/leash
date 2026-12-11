@@ -247,9 +247,20 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The macOS jobs run on GitHub-hosted Macs unless the repository variable
+  # LEASH_MACOS_CI is `self-hosted`: then trusted runs (pushes to main and
+  # same-repository PRs; never forks or Dependabot) go to a disposable macOS VM
+  # on the build Mac (label leash-macos-ephemeral), one fresh clone per job,
+  # served by the operator's VM orchestrator. Unset, or `hosted`, sends them
+  # back to GitHub.
   test-darwin:
     name: test-darwin
-    runs-on: macos-latest
+    runs-on: ${{ vars.LEASH_MACOS_CI == 'self-hosted' && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         github.actor != 'dependabot[bot]')) &&
+      'leash-macos-ephemeral' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6.1.0
@@ -272,11 +283,20 @@ jobs:
       # releasecontract runs the release shell scripts, which need GNU
       # timeout(1) and bash >= 4 (empty arrays under set -u); macOS ships
       # neither (/bin/bash is 3.2).
+      # The disposable VM has no Homebrew (and no sudo); there the package is
+      # skipped below and covered by test-linux, where these scripts run.
       - name: GNU coreutils and bash
+        id: gnu
         run: |
+          if ! command -v brew >/dev/null 2>&1; then
+            echo "no Homebrew on this runner"
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           brew install bash coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          echo "available=true" >> "$GITHUB_OUTPUT"
 
       # The default TMPDIR (/var/folders/...) is a symlink into /private, and
       # releasecontract compares script-printed physical paths against
@@ -284,12 +304,24 @@ jobs:
       - name: go test
         env:
           TMPDIR: ${{ runner.temp }}
-        run: go test -count=1 ./...
+          GNU_TOOLS: ${{ steps.gnu.outputs.available }}
+        run: |
+          if [ "$GNU_TOOLS" = true ]; then
+            go test -count=1 ./...
+          else
+            echo "::notice::internal/releasecontract skipped: it needs GNU timeout and bash >= 4 (test-linux runs it)"
+            go test -count=1 $(go list ./... | grep -v /internal/releasecontract)
+          fi
 
   mac-leash:
     name: mac-leash
     # The LeashProxy target needs the macOS 26 SDK (MACOSX_DEPLOYMENT_TARGET 26.0).
-    runs-on: macos-26
+    runs-on: ${{ vars.LEASH_MACOS_CI == 'self-hosted' && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         github.actor != 'dependabot[bot]')) &&
+      'leash-macos-ephemeral' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6.1.0
