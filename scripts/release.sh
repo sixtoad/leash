@@ -73,6 +73,7 @@ COMMIT="$(git -C "$RELEASE_ROOT" rev-parse HEAD)"
 if ((FROM_PUSHED_TAG)); then
   # The Git tag was pushed first (CI release); every later "names absent"
   # check instead requires it to resolve to exactly this commit.
+  # shellcheck disable=SC2034 # read by native_require_release_names_absent (native-release-remote.sh)
   NATIVE_PUSHED_TAG_COMMIT="$COMMIT"
 fi
 DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
