@@ -1103,6 +1103,7 @@ func TestJSONMirrorCoversEveryReportField(t *testing.T) {
 		{reflect.TypeOf(NativeReport{}), reflect.TypeOf(jsonNative{}), []string{"Ready"}},
 		{reflect.TypeOf(ContainerReport{}), reflect.TypeOf(jsonContainer{}), []string{"Ready"}},
 		{reflect.TypeOf(DarwinReport{}), reflect.TypeOf(jsonDarwin{}), []string{"Ready"}},
+		{reflect.TypeOf(AppleReport{}), reflect.TypeOf(jsonApple{}), []string{"Ready"}},
 	}
 
 	for _, c := range cases {
