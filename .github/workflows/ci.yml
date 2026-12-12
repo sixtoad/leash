@@ -314,7 +314,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
           GNU_TOOLS: ${{ steps.gnu.outputs.available }}
+        # The disposable VM's job user has umask 077; several permission tests
+        # create files and expect the default 022 modes, as on hosted runners.
         run: |
+          umask 022
           if [ "$GNU_TOOLS" = true ]; then
             go test -count=1 ./...
           else
