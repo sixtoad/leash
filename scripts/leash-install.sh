@@ -35,6 +35,18 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 echo "leash-install: downloading $asset ($TAG) → $DEST/leash" >&2
 curl -fsSL "$url" | tar -xz -C "$tmp"
 install -m755 "$tmp/leash" "$DEST/leash"
+# macOS on Apple silicon: the guest leash and VM kernel for --runtime apple
+# (Apple container) go to <prefix>/share/leash, where leash looks for them.
+if [ -f "$tmp/leash-linux-arm64" ]; then
+  share="$(cd "$DEST/.." && pwd)/share/leash"
+  mkdir -p "$share"
+  rm -f "$share"/vmlinux-*-leash
+  install -m755 "$tmp/leash-linux-arm64" "$share/leash-linux-arm64"
+  for k in "$tmp"/vmlinux-*-leash; do
+    if [ -f "$k" ]; then install -m644 "$k" "$share/"; fi
+  done
+  echo "leash-install: installed the --runtime apple guest files in $share (check with: leash doctor)" >&2
+fi
 
 if command -v leash >/dev/null 2>&1 && [ "$(command -v leash)" = "$DEST/leash" ]; then
   echo "leash-install: installed $DEST/leash (on PATH ✓) — run: leash --help" >&2

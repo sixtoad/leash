@@ -48,6 +48,9 @@ const (
 	appleKernelEnv     = "LEASH_APPLE_KERNEL"      // the VM kernel (vmlinux with CONFIG_BPF_LSM)
 	appleGuestLeashEnv = "LEASH_APPLE_GUEST_LEASH" // the linux/arm64 leash binary for the guest
 	appleStageEnv      = "LEASH_VM_STAGE"          // staging root (must be shareable with the VM)
+
+	// appleGuestLeashName is the guest binary's name next to leash.
+	appleGuestLeashName = "leash-linux-arm64"
 )
 
 // appleSession is everything one --runtime apple run needs, resolved on the Mac.
@@ -173,9 +176,10 @@ func appleStageRoot() (string, error) {
 	return filepath.Join(home, "Library", "Caches", "leash", "apple-container"), nil
 }
 
-// resolveAppleKernel: $LEASH_APPLE_KERNEL, else the newest
-// <stage>/kernels/vmlinux-*-leash that scripts/apple-container/build-kernel.sh
-// installs.
+// resolveAppleKernel: $LEASH_APPLE_KERNEL; else a kernel shipped next to this
+// leash (the darwin/arm64 release archive carries one), installed into
+// <stage>/kernels; else the newest <stage>/kernels/vmlinux-*-leash, which
+// scripts/apple-container/build-kernel.sh installs.
 func resolveAppleKernel(stage, explicit string) (string, error) {
 	if explicit = strings.TrimSpace(explicit); explicit != "" {
 		if _, err := os.Stat(explicit); err != nil {
@@ -183,17 +187,86 @@ func resolveAppleKernel(stage, explicit string) (string, error) {
 		}
 		return explicit, nil
 	}
-	matches, _ := filepath.Glob(filepath.Join(stage, "kernels", "vmlinux-*-leash"))
+	for _, dir := range appleAssetDirs() {
+		if bundled := newestAppleKernel(dir); bundled != "" {
+			return installAppleKernel(bundled, filepath.Join(stage, "kernels"))
+		}
+	}
+	if k := newestAppleKernel(filepath.Join(stage, "kernels")); k != "" {
+		return k, nil
+	}
+	return "", fmt.Errorf("--runtime apple needs a VM kernel with the eBPF LSM, and none was found next to leash, in <prefix>/share/leash, or in %s.\n"+
+		"Release archives for macOS on Apple silicon ship one next to leash; or build one with scripts/apple-container/build-kernel.sh (it installs it there); or set %s", filepath.Join(stage, "kernels"), appleKernelEnv)
+}
+
+// newestAppleKernel is the last vmlinux-*-leash in dir by name, or "".
+func newestAppleKernel(dir string) string {
+	matches, _ := filepath.Glob(filepath.Join(dir, "vmlinux-*-leash"))
 	if len(matches) == 0 {
-		return "", fmt.Errorf("--runtime apple needs a VM kernel with the eBPF LSM, and none was found in %s.\n"+
-			"Build one with scripts/apple-container/build-kernel.sh (it installs it there), or set %s", filepath.Join(stage, "kernels"), appleKernelEnv)
+		return ""
 	}
 	sort.Strings(matches)
-	return matches[len(matches)-1], nil
+	return matches[len(matches)-1]
+}
+
+// installAppleKernel copies a shipped kernel into dir (under the stage, which
+// the VM runtime can always read, unlike an install on an external volume),
+// unless an identical copy is already there.
+func installAppleKernel(src, dir string) (string, error) {
+	dst := filepath.Join(dir, filepath.Base(src))
+	if same, _ := sameFile(src, dst); same {
+		return dst, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("apple: install kernel: %w", err)
+	}
+	tmp := dst + ".tmp"
+	if err := copyFile(src, tmp, 0o644); err != nil {
+		return "", fmt.Errorf("apple: install kernel: %w", err)
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("apple: install kernel: %w", err)
+	}
+	return dst, nil
+}
+
+// sameFile reports whether a and b have the same content.
+func sameFile(a, b string) (bool, error) {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	ib, err := os.Stat(b)
+	if err != nil || ia.Size() != ib.Size() {
+		return false, err
+	}
+	ha, err := fileHash(a)
+	if err != nil {
+		return false, err
+	}
+	hb, err := fileHash(b)
+	return err == nil && ha == hb, err
+}
+
+// appleAssetDirs is where a leash install keeps the guest leash and VM kernel:
+// next to the running leash binary (an unpacked release archive), then
+// <prefix>/share/leash (scripts/leash-install.sh). Symlinks are resolved, so a
+// package manager's bin/leash link leads to its own tree.
+func appleAssetDirs() []string {
+	self, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	if real, err := filepath.EvalSymlinks(self); err == nil {
+		self = real
+	}
+	dir := filepath.Dir(self)
+	return []string{dir, filepath.Join(filepath.Dir(dir), "share", "leash")}
 }
 
 // resolveAppleGuestLeash: $LEASH_APPLE_GUEST_LEASH, else leash-linux-arm64 next
-// to this leash binary.
+// to this leash binary (the darwin/arm64 release archive carries it).
 func resolveAppleGuestLeash(explicit string) (string, error) {
 	if explicit = strings.TrimSpace(explicit); explicit != "" {
 		if _, err := os.Stat(explicit); err != nil {
@@ -201,15 +274,14 @@ func resolveAppleGuestLeash(explicit string) (string, error) {
 		}
 		return explicit, nil
 	}
-	self, err := os.Executable()
-	if err == nil {
-		cand := filepath.Join(filepath.Dir(self), "leash-linux-arm64")
+	for _, dir := range appleAssetDirs() {
+		cand := filepath.Join(dir, appleGuestLeashName)
 		if _, err := os.Stat(cand); err == nil {
 			return cand, nil
 		}
 	}
-	return "", fmt.Errorf("--runtime apple needs the linux/arm64 leash binary for the VM: put leash-linux-arm64 next to this leash, or set %s.\n"+
-		"Build it with: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o leash-linux-arm64 ./cmd/leash", appleGuestLeashEnv)
+	return "", fmt.Errorf("--runtime apple needs the linux/arm64 leash binary for the VM: put %s next to this leash or in <prefix>/share/leash (release archives for macOS on Apple silicon ship it), or set %s.\n"+
+		"Build it with: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o %[1]s ./cmd/leash", appleGuestLeashName, appleGuestLeashEnv)
 }
 
 // ensureToolbox builds the toolbox image once per recipe.

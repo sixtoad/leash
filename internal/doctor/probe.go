@@ -88,6 +88,7 @@ func ProbeWithOptions(opts ProbeOptions) Host {
 	}
 	h.BPFLSMAttach = probeAttachable(opts, capBPF, capsKnown)
 	h.Darwin = probeDarwin(opts)
+	h.Apple = probeApple(opts)
 	return h
 }
 

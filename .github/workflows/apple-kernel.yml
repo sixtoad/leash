@@ -1,0 +1,60 @@
+name: Apple VM kernel
+
+# Builds the arm64 kernel --runtime apple boots in an Apple `container`
+# micro-VM (Apple's containerization config plus the eBPF LSM; #260), on a
+# native arm64 runner. The native release calls this and ships the kernel in
+# the darwin/arm64 archive; a PR that touches the kernel recipe runs it too.
+# The build is cached on the recipe, so an unchanged kernel costs nothing.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/apple-container/kernel.env
+      - scripts/apple-container/kernel-bpf-lsm.config
+      - scripts/apple-container/build-kernel-guest.sh
+      - scripts/apple-container/build-kernel-docker.sh
+      - .github/workflows/apple-kernel.yml
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    name: kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Restore kernel
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: apple-kernel
+          key: apple-kernel-${{ hashFiles('scripts/apple-container/kernel.env', 'scripts/apple-container/kernel-bpf-lsm.config', 'scripts/apple-container/build-kernel-guest.sh') }}
+
+      - name: Build kernel
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/apple-container/build-kernel-docker.sh apple-kernel
+
+      - name: Check kernel
+        run: |
+          ls -l apple-kernel
+          set -- apple-kernel/vmlinux-*-leash
+          [ "$#" -eq 1 ] && [ -s "$1" ] || { echo "::error::expected exactly one vmlinux-*-leash"; exit 1; }
+          # The options leash needs, as olddefconfig left them.
+          for opt in CONFIG_BPF_LSM=y CONFIG_BPF_SYSCALL=y CONFIG_DEBUG_INFO_BTF=y CONFIG_SECURITY=y; do
+            grep -qx "$opt" apple-kernel/config-*-leash || { echo "::error::kernel config lacks $opt"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-kernel
+          path: apple-kernel
+          if-no-files-found: error
+          retention-days: 7
