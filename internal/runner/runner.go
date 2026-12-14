@@ -1950,8 +1950,15 @@ func (r *runner) startContainers(ctx context.Context) error {
 		r.diagnosticln()
 	} else {
 		url := r.launcher().ControlUIURL(r.cfg.listenCfg)
+		appleURL, err := r.startAppleUIRelay(ctx)
+		if err != nil {
+			return r.finishLifecycle(ctx, 0, err)
+		}
+		if appleURL != "" {
+			url = appleURL // the Mac opens it (--runtime apple)
+		}
 		r.diagnosticf("\nLeash UI (Control UI): %s\n", url)
-		if r.opts.openUI {
+		if r.opts.openUI && appleURL == "" {
 			if err := listen.OpenURL(url); err != nil {
 				r.logger.Printf("Failed to open Control UI in browser: %v", err)
 			}

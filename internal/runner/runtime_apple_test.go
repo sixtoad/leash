@@ -20,7 +20,7 @@ func TestAppleRunArgs(t *testing.T) {
 		"--mount type=bind,source=/stage/runs/run-1,target=/leash-run,readonly",
 		"-v /Users/me/proj:/Users/me/proj -w /Users/me/proj",
 		"-e FOO=bar",
-		"localhost/leash-apple-run:abc /opt/leash/bin/leash --guest-init -- --runtime native --user leash-agent --policy /leash-run/policy.cedar -I -- claude --yes",
+		"localhost/leash-apple-run:abc /opt/leash/bin/leash --guest-init -- --runtime native --user leash-agent --policy /leash-run/policy.cedar --listen  -I -- claude --yes", // no UI: --listen ""
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("run args missing %q:\n%s", want, got)

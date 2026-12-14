@@ -68,6 +68,10 @@ type appleSession struct {
 	tty        bool
 	verbose    bool
 	name       string
+	uiPublish  string // `container run -p` spec for the Control UI; "" when disabled
+	uiURL      string // the Control UI as the Mac reaches it
+	uiPort     string
+	openUI     bool
 }
 
 // runApple is execute()'s --runtime apple path.
@@ -99,6 +103,11 @@ func runApple(opts options, cfg config, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "leash: %s %s\n", s.bin, shellJoin(argv))
 	}
 	cmd := exec.Command(s.bin, argv...)
+	if s.openUI && s.uiURL != "" {
+		openCtx, stopOpen := context.WithCancel(ctx)
+		defer stopOpen()
+		go openWhenReady(openCtx, s.uiURL, func(f string, a ...any) { fmt.Fprintf(stderr, f, a...) })
+	}
 	tail := &tailBuffer{max: 8 << 10}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, io.MultiWriter(stderr, tail)
 	err = cmd.Run()
@@ -141,6 +150,7 @@ func newAppleSession(opts options, cfg config) (*appleSession, error) {
 	if strings.TrimSpace(cfg.policyPath) == "" {
 		return nil, errors.New("--runtime apple needs a policy file: pass --policy <file>")
 	}
+	uiPublish, uiURL := appleUIPublish(cfg.listenCfg)
 	user := strings.TrimSpace(opts.dropUser)
 	if user == "" {
 		user = appleGuestUser
@@ -159,6 +169,10 @@ func newAppleSession(opts options, cfg config) (*appleSession, error) {
 		tty:        !opts.noInteractive && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
 		verbose:    opts.verbose,
 		name:       fmt.Sprintf("leash-apple-%d", os.Getpid()),
+		uiPublish:  uiPublish,
+		uiURL:      uiURL,
+		uiPort:     cfg.listenCfg.Port,
+		openUI:     opts.openUI,
 	}, nil
 }
 
@@ -362,11 +376,19 @@ func (s *appleSession) runArgs(image, runDir string) []string {
 		"-v", s.workDir+":"+s.workDir,
 		"-w", s.workDir,
 	)
+	if s.uiPublish != "" {
+		args = append(args, "-p", s.uiPublish, "-e", appleUIForwardEnv+"="+s.uiURL)
+	}
 	for _, kv := range s.env {
 		args = append(args, "-e", kv)
 	}
 	args = append(args, image, "/opt/leash/bin/leash", "--guest-init", "--",
 		"--runtime", nativeRuntimeName, "--user", s.user, "--policy", "/leash-run/policy.cedar")
+	if s.uiPublish != "" {
+		args = append(args, "--listen", ":"+s.uiPort)
+	} else {
+		args = append(args, "--listen", "")
+	}
 	if !s.tty {
 		args = append(args, "-I")
 	}
