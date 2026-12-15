@@ -376,11 +376,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6.1.0
 
-      # Pinned as tests.yml did; an unpinned pnpm >= 10 build is #174.
+      # corepack uses the pnpm pinned by "packageManager" in package.json (#174).
       - name: Enable pnpm
+        working-directory: controlui/web
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: |
           corepack enable
-          corepack prepare pnpm@10.18.0 --activate
           node --version
           pnpm --version
 
@@ -396,7 +398,6 @@ jobs:
         working-directory: controlui/web
         run: pnpm run build
 
-  # TODO(e2e-docker): the e2e suite (./test_e2e.sh, LEASH_E2E=1) needs the leash
-  # manager image built from Dockerfile.leash (which also needs the Control UI
-  # build, #174) plus the LEASH_E2E_* target images. Wire it up once the UI build
-  # is reproducible; until then it would be slow and flaky here.
+  # TODO(e2e-docker, #272): the e2e suite (./test_e2e.sh, LEASH_E2E=1) needs the
+  # leash manager image built from Dockerfile.leash plus the LEASH_E2E_* target
+  # images, and root on a kernel with BPF LSM.

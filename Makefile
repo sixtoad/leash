@@ -261,6 +261,7 @@ docker-ui: precommit ## Build the Control UI using Docker
 	@#      otherwise kills the build.
 	@$(DOCKER) run --rm $(BUILD_CONTAINER_SECURITY_OPTS) \
 	  -e CI=true \
+	  -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
 	  -e PNPM_STORE_DIR=/pnpm/store \
 	  -e HOST_UID=$(shell id -u) -e HOST_GID=$(shell id -g) \
 	  -v "$(CURDIR)/controlui/web:/src:ro" \
@@ -270,7 +271,7 @@ docker-ui: precommit ## Build the Control UI using Docker
 	  -v $(COREPACK_CACHE_VOLUME):/root/.cache/node/corepack \
 	  -v $(NEXT_CACHE_VOLUME):/work/.next/cache \
 	  $(UI_BUILD_IMAGE) bash -lc \
-	    'set -euo pipefail; mkdir -p /work /pnpm/store; corepack enable; cp -a /src/. /work; cd /work; pnpm config set store-dir $$PNPM_STORE_DIR; echo "Y" | pnpm install --frozen-lockfile --prefer-offline; node scripts/build-if-changed.mjs --out /out --hash /cache/controlui.buildhash; chown -R $$HOST_UID:$$HOST_GID /out'
+	    'set -euo pipefail; mkdir -p /work /pnpm/store; corepack enable; cp -a /src/. /work; cd /work; pnpm config set store-dir $$PNPM_STORE_DIR; pnpm install --frozen-lockfile --prefer-offline; node scripts/build-if-changed.mjs --out /out --hash /cache/controlui.buildhash; chown -R $$HOST_UID:$$HOST_GID /out'
 
 .PHONY: build-ui
 build-ui: precommit ## Build the Control UI. Uses local pnpm if available, otherwise falls back to Docker
@@ -278,7 +279,6 @@ build-ui: precommit ## Build the Control UI. Uses local pnpm if available, other
 	if command -v pnpm >/dev/null 2>&1; then \
 	  echo 'building UI locally with pnpm (via `go generate`)'; \
 	  cd controlui/web; \
-	  corepack enable; \
 	  pnpm install --frozen-lockfile && node scripts/build-if-changed.mjs --out ../../internal/ui/dist; \
 	else \
 	  echo 'pnpm not found; falling back to Docker'; \

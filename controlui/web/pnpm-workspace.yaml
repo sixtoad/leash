@@ -1,0 +1,20 @@
+# Dependency build scripts (#174). pnpm >= 10 runs no install script that is
+# not approved, and newer pnpm fails a headless install on unapproved ones.
+# None of these four needs its script: each ships prebuilt binaries as
+# optional dependencies, and CI's vitest and `next build` pass without them.
+# They are denied explicitly so every pnpm version installs the same way.
+# pnpm itself is pinned by `packageManager` in package.json.
+
+# pnpm 10
+ignoredBuiltDependencies:
+  - '@tailwindcss/oxide'
+  - esbuild
+  - sharp
+  - unrs-resolver
+
+# pnpm 11
+allowBuilds:
+  '@tailwindcss/oxide': false
+  esbuild: false
+  sharp: false
+  unrs-resolver: false
