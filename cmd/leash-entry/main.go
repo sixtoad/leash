@@ -247,11 +247,9 @@ func resolveTargetArgs(fallback []string) []string {
 
 func runIdleLoop() {
 	// Stay idle inside this process so policy rules that deny shell binaries do
-	// not terminate the container.
+	// not terminate the container. As PID 1 it also reaps orphans (#256).
 	os.Stderr.WriteString("leash-entry: entering idle wait\n")
-	for {
-		time.Sleep(24 * time.Hour)
-	}
+	idleWait()
 }
 
 func writeBootstrapMarker() error {
