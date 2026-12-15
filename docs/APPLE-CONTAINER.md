@@ -208,8 +208,7 @@ Verified on this Mac with `debian:trixie-slim`, `alpine:3.22` and
 A warm run takes about 12 s.
 
 Open:
-- **Control UI**: leashd prints the netns address inside the VM, which the
-  Mac cannot reach yet; it needs forwarding from the VM's address.
+- ~~**Control UI**~~: done in step 4 (below).
 - ~~**Distribution**~~: done in step 3 (below).
 - **No end-to-end test in CI**: GitHub's macOS runners can't run Apple
   containers, so the e2e stays a local script.
@@ -258,13 +257,42 @@ Verified on this Mac:
 
 The kernel CI job has not run yet; its first run is on this PR.
 
+## Control UI (2026-12-14)
+
+Step 4. In the VM, leashd serves the Control UI inside the box netns, at the
+netns veth address. `container run -p` delivers to the container's own
+interface (`eth0`) in the VM's root netns, so the Mac cannot reach the box
+directly. Now:
+
+- **Mac** (`internal/runner/runtime_apple_ui.go`): the run gets
+  `-p 127.0.0.1:<port>:<port>`, the guest leash gets `--listen :<port>`, and
+  `LEASH_APPLE_UI_URL` carries the Mac-side URL into the guest. With no host in
+  `--listen`, the UI binds the Mac's loopback only, because it can change policy;
+  `--listen <host>:<port>` publishes on that host instead. `--listen ""`
+  disables it. `--open` waits until the UI answers, then opens the browser.
+- **Guest**: once leashd is ready, leash relays the port. A TCP forwarder in
+  the VM's root netns, bound to the non-veth IPv4 addresses only, forwards to
+  leashd in the box. The guest prints the Mac URL.
+
+The relay opens nothing to the workload: its connects to the VM's own
+addresses go through the eBPF connect policy like any other.
+
+Verified on this Mac (`alpine:3.22`, kernel from `build-kernel.sh`):
+- the UI page and `/api/policies` returned 200 from `http://127.0.0.1:18080/`;
+- port 18080 listened on the Mac's `127.0.0.1` only; its LAN address got nothing;
+- from inside the box, port 18080 got no connection on the box gateway, the VM's
+  `192.168.64.x` addresses, or the netns loopback.
+
+`--open` is not verified in a real browser.
+
 ## Next steps
 
 1. ~~**In-container launcher.**~~ Done (above).
-2. ~~**`--runtime apple` on the Mac**~~ Done (above), except the Control UI. Was: drives the
+2. ~~**`--runtime apple` on the Mac**~~ Done (above). Was: drives the
    `container` CLI: the kernel and `--kernel-arg lsm=…,bpf`, `--cap-add ALL`,
    tmpfs mounts, the project share, the policy, and `leash --guest-init` as
    the entrypoint; provides the host tools the image lacks; attaches the
    interactive tty through leash into the box, never `container exec`. A Go
    e2e test replaces the shell harnesses.
 3. ~~Ship the kernel and `leash doctor` checks~~ Done (above).
+4. ~~Control UI from the Mac~~ Done (above).
