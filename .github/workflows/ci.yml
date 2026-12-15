@@ -39,7 +39,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
 
       # internal/ui embeds dist/**; the real Control UI build is not needed to
-      # type-check Go (see #174 for the pnpm build issue).
+      # type-check Go (test-web builds it).
       - name: Control UI placeholder
         run: mkdir -p internal/ui/dist && printf '<!doctype html><title>leash</title>\n' > internal/ui/dist/index.html
 
@@ -376,11 +376,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6.1.0
 
-      # Pinned as tests.yml did; an unpinned pnpm >= 10 build is #174.
+      # corepack activates the `packageManager` pin in controlui/web/package.json
+      # (#174), so CI builds with the same pnpm as `make build-ui`/`docker-ui`.
       - name: Enable pnpm
+        working-directory: controlui/web
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
         run: |
           corepack enable
-          corepack prepare pnpm@10.18.0 --activate
           node --version
           pnpm --version
 
@@ -397,6 +400,6 @@ jobs:
         run: pnpm run build
 
   # TODO(e2e-docker): the e2e suite (./test_e2e.sh, LEASH_E2E=1) needs the leash
-  # manager image built from Dockerfile.leash (which also needs the Control UI
-  # build, #174) plus the LEASH_E2E_* target images. Wire it up once the UI build
-  # is reproducible; until then it would be slow and flaky here.
+  # manager image built from Dockerfile.leash (its Control UI build is
+  # reproducible since #174) plus the LEASH_E2E_* target images, and its
+  # in-process leashd tests need root for the BPF LSM. Wire those up next.
