@@ -281,9 +281,9 @@ Verified on this Mac (`alpine:3.22`, kernel from `build-kernel.sh`):
 - the UI page and `/api/policies` returned 200 from `http://127.0.0.1:18080/`;
 - port 18080 listened on the Mac's `127.0.0.1` only; its LAN address got nothing;
 - from inside the box, port 18080 got no connection on the box gateway, the VM's
-  `192.168.64.x` addresses, or the netns loopback.
-
-`--open` is not verified in a real browser.
+  `192.168.64.x` addresses, or the netns loopback;
+- `--open` (2026-12-15) opened the default browser (Firefox) at
+  `http://127.0.0.1:18080/`, which loaded the UI through the relay.
 
 ## Next steps
 
