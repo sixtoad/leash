@@ -1946,6 +1946,10 @@ func (r *runner) startContainers(ctx context.Context) error {
 		}
 	}
 
+	if err := r.startApplePortRelays(ctx); err != nil {
+		return r.finishLifecycle(ctx, 0, err)
+	}
+
 	if r.cfg.listenCfg.Disable {
 		r.diagnosticln()
 	} else {

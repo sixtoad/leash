@@ -22,8 +22,8 @@ var fetchClaudeCredentials = readClaudeKeychainCredentials
 
 func (r *runner) initMountState(ctx context.Context, cwd string) error {
 	cmd := strings.TrimSpace(r.opts.subcommand)
-	if cmd == "" {
-		return nil
+	if cmd == "" || os.Getenv(appleGuestEnv) != "" {
+		return nil // (in an Apple guest the Mac mounted agent config already)
 	}
 
 	if _, err := configstore.HostDirForCommand(cmd); err != nil {

@@ -2,11 +2,14 @@
 # calls (ip, iptables, sysctl, nsenter, unshare, mount), self-contained under
 # /opt/leash so they run in any agent image whatever its distro or libc.
 # Alpine binaries are relinked (patchelf) to a private musl loader and
-# libraries in /opt/leash/lib.
+# libraries in /opt/leash/lib. /opt/leash/etc/ca-certificates.crt is the CA
+# bundle leashd's MITM proxy verifies upstream TLS with: slim agent images
+# (e.g. node:22-slim) ship none.
 FROM docker.io/library/alpine:3.22 AS build
-RUN apk add --no-cache iproute2 iptables procps-ng util-linux-misc mount patchelf
+RUN apk add --no-cache iproute2 iptables procps-ng util-linux-misc mount patchelf ca-certificates-bundle
 RUN set -eux; \
-    T=/opt/leash; mkdir -p $T/bin $T/libexec $T/lib/xtables; \
+    T=/opt/leash; mkdir -p $T/bin $T/libexec $T/lib/xtables $T/etc; \
+    cp /etc/ssl/certs/ca-certificates.crt $T/etc/ca-certificates.crt; \
     loader=$(ls /lib/ld-musl-*.so.1); cp "$loader" $T/lib/; \
     bundle() { \
       dest=$1; src=$(readlink -f "$2"); cp "$src" "$dest"; \
@@ -33,4 +36,4 @@ RUN set -eux; \
 FROM docker.io/library/debian:trixie-slim
 COPY --from=build /opt/leash /opt/leash
 RUN set -eux; for t in ip sysctl nsenter unshare mount; do /opt/leash/bin/$t --version >/dev/null 2>&1 || /opt/leash/bin/$t -V; done; \
-    /opt/leash/bin/iptables --version
+    /opt/leash/bin/iptables --version; grep -q 'BEGIN CERTIFICATE' /opt/leash/etc/ca-certificates.crt

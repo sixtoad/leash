@@ -285,6 +285,67 @@ Verified on this Mac (`alpine:3.22`, kernel from `build-kernel.sh`):
 - `--open` (2026-12-15) opened the default browser (Firefox) at
   `http://127.0.0.1:18080/`, which loaded the UI through the relay.
 
+## Option parity (2026-12-15)
+
+Step 5. `--runtime apple` used to pass only the image, policy, project, command,
+`-e`, `--user` and the UI settings, and dropped every other run option without
+a word. Now each option either maps to `container run` (the VM is the
+container) or is refused with the reason
+(`internal/runner/runtime_apple_parity.go`).
+
+| Option | Under `--runtime apple` |
+|---|---|
+| `-v`/`--volume` | passed to `container run -v`. virtiofs writes as your Mac user whatever the guest uid, so the unprivileged workload can write. Single files work. |
+| Agent config (`claude`, `codex`, `opencode` …) and `.leash.toml` `[volumes]` | resolved on the Mac exactly as for Docker, with the same prompt and keychain credentials. Targets under `/root` are shared at `/leash-home/<path>`, and `--guest-init` bind-mounts them into the agent user's home (`/home/leash-agent`, or the image's uid-1000 home), so policy paths match. The guest leash does not resolve them again (`LEASH_APPLE_GUEST`). |
+| `-p`/`--publish`, `-P`/`--publish-all` | TCP only. An unset host port takes the container port, or the next one free on the Mac. `-P` reads the arm64 image's exposed ports. The guest relays each port from the VM's interfaces to the workload in the box, as for the UI (`LEASH_APPLE_PUBLISH`). Loopback by default, like Docker. A port equal to the UI's is refused. |
+| `--network` | passed to `container run --network` (Apple networks: `container network list`). |
+| `--container-name` | the VM's container name. |
+| `--cpus`, `--memory`, `--shm-size` | `container run --cpus/--memory/--shm-size`. They bound the whole VM, leashd included. Apple takes whole CPUs and MiB, so both round up, and Apple gives the VM one CPU more than asked (`--cpus 2` shows 3). With no `--memory` the VM gets Apple's default, 1 GiB. |
+| `--pids-limit` | `--ulimit nproc=N:N`: the workload is the only unprivileged user in the VM, and root, which runs leash, is exempt. A `pids.max` on the box cgroup is not an option: once the pids controller is enabled, moving the workload into the box fails with EOPNOTSUPP in this VM. |
+| `--allow-namespaces` | forwarded to the native runtime in the guest. |
+| `--idmap-volume`, `--inject-service`, `--allow-display`, `--allow-dbus`, `--share-ipc`, `-p …/udp` | refused, with the reason. |
+| `--pin-network-host` | refused, as before (Linux Docker only). |
+| `--leash-image`, `--selinux`, `--login-shell` | not applicable; ignored as on the native runtime. |
+
+**HTTPS.** leashd's MITM proxy runs in the VM and verifies upstream TLS against
+the system CA store. Slim images such as `node:22-slim` ship none, so every
+allowed HTTPS request timed out, on main too. The toolbox now carries
+Alpine's CA bundle at `/opt/leash/etc/ca-certificates.crt`, and `--guest-init`
+sets `SSL_CERT_FILE` to it for leash unless the image sets one. The workload's
+trust is still the MITM CA, set by the native runtime. As on the native
+runtime, the policy must allow the box's resolvers (`1.1.1.1`, `8.8.8.8`) for
+DNS.
+
+Verified on this Mac:
+- `alpine:3.22` with a fake `claude` config (`CLAUDE_CONFIG_DIR`):
+  - `~/.claude` and `~/.claude.json` appeared in `/home/leash-agent`, and a
+    write from the box landed in the Mac folder;
+  - a `.leash.toml` `"…/data" = "/data:ro"` was readable and not writable;
+  - an extra `-v` was writable;
+  - `--memory 2g` gave 2088 MiB, and `--pids-limit 64` gave `ulimit -u` 64.
+- `-p 3000` and `-p 127.0.0.1:3005:3001` reached servers in the box from the
+  Mac, repeatedly; the Mac's LAN address got nothing.
+- `node:22-slim`: HTTPS and HTTP to the allowed host returned 200, and a
+  denied host got `EACCES`. Before the CA bundle, the allowed HTTPS request
+  timed out, on main too.
+- `--network default` ran; an unknown network failed with Apple's error.
+- refused options print every reason at once.
+
+- Claude Code 2.1.348 (`node:22-slim` plus `npm install -g
+  @anthropic-ai/claude-code`), `leash … -- claude -p …` with a fake
+  `CLAUDE_CONFIG_DIR`:
+  - the config mounted into `/home/node`, and Claude read the credentials;
+  - its calls to Anthropic went through the MITM proxy and got Anthropic's
+    real 401/400 answers for the fake tokens, so TLS to the API works in the VM;
+  - its writes (debug logs, `.claude.json`) landed in the Mac folder. Claude's
+    atomic rename onto the single-file `.claude.json` mount fails with `EBUSY`,
+    and Claude falls back to an in-place write. Docker mounts it the same way.
+  - Agent config is mounted only when the command is the agent (`-- claude`),
+    as with Docker, not when it is `sh -c '… claude …'`.
+
+Not verified: `-P` against an image that exposes ports (unit-tested only), and an
+interactive Claude Code session with a real login.
+
 ## Next steps
 
 1. ~~**In-container launcher.**~~ Done (above).
@@ -296,3 +357,4 @@ Verified on this Mac (`alpine:3.22`, kernel from `build-kernel.sh`):
    e2e test replaces the shell harnesses.
 3. ~~Ship the kernel and `leash doctor` checks~~ Done (above).
 4. ~~Control UI from the Mac~~ Done (above).
+5. ~~Option parity with the container runtimes~~ Done (above).
