@@ -72,6 +72,15 @@ type appleSession struct {
 	uiURL      string // the Control UI as the Mac reaches it
 	uiPort     string
 	openUI     bool
+
+	// Option parity (runtime_apple_parity.go).
+	opts       options
+	resources  resourceLimits
+	network    string
+	runArgsX   []string // extra `container run` arguments: mounts, ports, network, resources
+	guestEnvX  []string // extra environment for the guest (relay ports, home mounts)
+	guestFlags []string // extra native-runtime flags for the guest leash
+	tempFiles  []string // files the agent-config mounts staged on the Mac
 }
 
 // runApple is execute()'s --runtime apple path.
@@ -97,6 +106,11 @@ func runApple(opts options, cfg config, stdout, stderr io.Writer) error {
 	if err := copyFile(s.policyPath, filepath.Join(runDir, "policy.cedar"), 0o644); err != nil {
 		return fmt.Errorf("apple: stage policy: %w", err)
 	}
+
+	if err := s.prepareParity(ctx, cfg, stderr); err != nil {
+		return err
+	}
+	defer s.removeTempFiles()
 
 	argv := s.runArgs(image, runDir)
 	if s.verbose {
@@ -150,6 +164,9 @@ func newAppleSession(opts options, cfg config) (*appleSession, error) {
 	if strings.TrimSpace(cfg.policyPath) == "" {
 		return nil, errors.New("--runtime apple needs a policy file: pass --policy <file>")
 	}
+	if err := appleUnsupported(opts); err != nil {
+		return nil, err
+	}
 	uiPublish, uiURL := appleUIPublish(cfg.listenCfg)
 	user := strings.TrimSpace(opts.dropUser)
 	if user == "" {
@@ -173,6 +190,9 @@ func newAppleSession(opts options, cfg config) (*appleSession, error) {
 		uiURL:      uiURL,
 		uiPort:     cfg.listenCfg.Port,
 		openUI:     opts.openUI,
+		opts:       opts,
+		resources:  cfg.resources,
+		network:    cfg.dockerNetwork,
 	}, nil
 }
 
@@ -379,11 +399,17 @@ func (s *appleSession) runArgs(image, runDir string) []string {
 	if s.uiPublish != "" {
 		args = append(args, "-p", s.uiPublish, "-e", appleUIForwardEnv+"="+s.uiURL)
 	}
+	args = append(args, s.runArgsX...)
+	args = append(args, "-e", appleGuestEnv+"=1")
+	for _, kv := range s.guestEnvX {
+		args = append(args, "-e", kv)
+	}
 	for _, kv := range s.env {
 		args = append(args, "-e", kv)
 	}
 	args = append(args, image, "/opt/leash/bin/leash", "--guest-init", "--",
 		"--runtime", nativeRuntimeName, "--user", s.user, "--policy", "/leash-run/policy.cedar")
+	args = append(args, s.guestFlags...)
 	if s.uiPublish != "" {
 		args = append(args, "--listen", ":"+s.uiPort)
 	} else {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -43,6 +45,9 @@ func GuestInitMain(args []string) int {
 		return 1
 	}
 	for _, w := range prepareGuest() {
+		fmt.Fprintf(os.Stderr, "leash --guest-init: %s\n", w)
+	}
+	for _, w := range bindHomeMounts(os.Getenv(appleHomeUserEnv), os.Getenv(appleHomeMountsEnv), "/etc/passwd", appleHomeStage) {
 		fmt.Fprintf(os.Stderr, "leash --guest-init: %s\n", w)
 	}
 
@@ -176,22 +181,134 @@ func remountWritable(path string) error {
 // (appleassets/toolbox.Containerfile); the native runtime finds them on PATH.
 const guestToolsDir = "/opt/leash/bin"
 
-// guestEnv puts guestToolsDir first on PATH when the image has it.
+// guestCABundle is the toolbox's CA bundle (appleassets/toolbox.Containerfile).
+const guestCABundle = "/opt/leash/etc/ca-certificates.crt"
+
+// guestEnv puts guestToolsDir first on PATH when the image has it, and points
+// leash at the toolbox CA bundle (SSL_CERT_FILE) unless the environment names
+// one: leashd's MITM proxy verifies upstream TLS, and slim images have no CA
+// store. The workload's own trust is set by the native runtime (the MITM CA).
 func guestEnv(env []string) []string {
 	if fi, err := os.Stat(guestToolsDir); err != nil || !fi.IsDir() {
 		return env
 	}
-	out := make([]string, 0, len(env)+1)
-	found := false
+	out := make([]string, 0, len(env)+2)
+	found, haveCA := false, false
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "PATH=") {
 			kv = "PATH=" + guestToolsDir + ":" + strings.TrimPrefix(kv, "PATH=")
 			found = true
+		}
+		if strings.HasPrefix(kv, "SSL_CERT_FILE=") {
+			haveCA = true
 		}
 		out = append(out, kv)
 	}
 	if !found {
 		out = append(out, "PATH="+guestToolsDir+":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	}
+	if _, err := os.Stat(guestCABundle); err == nil && !haveCA {
+		out = append(out, "SSL_CERT_FILE="+guestCABundle)
+	}
 	return out
+}
+
+// bindHomeMounts binds each agent-config share (stage/<rel>, from the Mac) to
+// <user's home>/<rel>, so the agent finds its config where it expects it and
+// policy paths match the container runtimes' (#--runtime apple parity). The
+// workload's mount namespace is created later and inherits the binds.
+func bindHomeMounts(user, rels, passwd, stage string) []string {
+	if strings.TrimSpace(rels) == "" {
+		return nil
+	}
+	home, uid, gid, err := passwdHome(passwd, user)
+	if err != nil {
+		return []string{fmt.Sprintf("agent config not mounted: %v", err)}
+	}
+	var warns []string
+	for _, rel := range strings.Split(rels, "\n") {
+		if rel == "" {
+			continue
+		}
+		if err := validAppleHomeRel(rel); err != nil {
+			warns = append(warns, err.Error())
+			continue
+		}
+		src, dst := filepath.Join(stage, rel), filepath.Join(home, rel)
+		if err := bindOne(src, dst, uid, gid); err != nil {
+			warns = append(warns, fmt.Sprintf("bind %s on %s: %v", src, dst, err))
+		}
+	}
+	return warns
+}
+
+func bindOne(src, dst string, uid, gid int) error {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if err := mkdirAllOwned(filepath.Dir(dst), uid, gid); err != nil {
+		return err
+	}
+	if fi.IsDir() {
+		if err := os.Mkdir(dst, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		_ = os.Lchown(dst, uid, gid)
+	} else if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		f.Close()
+		_ = os.Lchown(dst, uid, gid)
+	}
+	if err := unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		return err
+	}
+	// A bind does not carry the share's read-only flag (-v …:ro): set it again.
+	var st unix.Statfs_t
+	if unix.Statfs(src, &st) == nil && st.Flags&unix.ST_RDONLY != 0 {
+		return unix.Mount("", dst, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY, "")
+	}
+	return nil
+}
+
+// mkdirAllOwned creates dir and any missing parents, giving the new ones to
+// uid:gid (the agent's home may not exist yet in the image).
+func mkdirAllOwned(dir string, uid, gid int) error {
+	if fi, err := os.Stat(dir); err == nil {
+		if !fi.IsDir() {
+			return fmt.Errorf("%s is not a directory", dir)
+		}
+		return nil
+	}
+	if err := mkdirAllOwned(filepath.Dir(dir), uid, gid); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return os.Lchown(dir, uid, gid)
+}
+
+// passwdHome looks user up in an /etc/passwd file.
+func passwdHome(passwd, user string) (home string, uid, gid int, err error) {
+	data, err := os.ReadFile(passwd)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Split(line, ":")
+		if len(f) < 7 || f[0] != user {
+			continue
+		}
+		uid, err1 := strconv.Atoi(f[2])
+		gid, err2 := strconv.Atoi(f[3])
+		if err1 != nil || err2 != nil || !filepath.IsAbs(f[5]) {
+			break
+		}
+		return filepath.Clean(f[5]), uid, gid, nil
+	}
+	return "", 0, 0, fmt.Errorf("user %q not found in %s", user, passwd)
 }

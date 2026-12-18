@@ -81,6 +81,43 @@ func (r *runner) startAppleUIRelay(ctx context.Context) (string, error) {
 	return url, nil
 }
 
+// startApplePortRelays is called in the guest once the box exists: it relays
+// each port the Mac published (applePublishEnv) from the VM's own interfaces to
+// the workload in the box, like the Control UI relay. A connection made before
+// the workload listens is refused, as it would be in a container.
+func (r *runner) startApplePortRelays(ctx context.Context) error {
+	raw := strings.TrimSpace(os.Getenv(applePublishEnv))
+	if raw == "" || !r.usingNativeRuntime() {
+		return nil
+	}
+	n := nativeLauncher{r: r}
+	if !n.layer2Active() {
+		return nil // the workload shares the VM's netns and is reachable as is
+	}
+	addrs, err := appleRelayAddrs()
+	if err != nil {
+		return err
+	}
+	if len(addrs) == 0 {
+		return errors.New("apple: no interface address to relay published ports on")
+	}
+	for _, port := range strings.Split(raw, ",") {
+		port = strings.TrimSpace(port)
+		if validatePort(port) != nil {
+			return fmt.Errorf("apple: invalid published port %q", port)
+		}
+		target := net.JoinHostPort(n.egress().nsIP, port)
+		for _, a := range addrs {
+			ln, err := net.Listen("tcp4", net.JoinHostPort(a, port))
+			if err != nil {
+				return fmt.Errorf("apple: relay published port %s on %s: %w", port, a, err)
+			}
+			go relayAccept(ctx, ln, target)
+		}
+	}
+	return nil
+}
+
 // appleRelayAddrs lists the root netns's IPv4 addresses that the Mac can
 // reach: every up, non-loopback interface except the box's veth ends ("lh…").
 func appleRelayAddrs() ([]string, error) {
