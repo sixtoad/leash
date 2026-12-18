@@ -54,5 +54,5 @@ else
   echo "leash-install: installed $DEST/leash — add '$DEST' to PATH to use 'leash' directly." >&2
 fi
 if [ "$os" = darwin ]; then
-  echo "leash-install: NOTE — macOS enforcement also needs the signed app: brew install --cask leash-app" >&2
+  echo "leash-install: NOTE — container runs (Docker, OrbStack, Podman, --runtime apple) need nothing else; native --darwin mode also needs Leash.app (see docs/MACOS.md)" >&2
 fi
