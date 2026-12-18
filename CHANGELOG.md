@@ -6,14 +6,38 @@ All notable changes to the `sixtoad/leash` fork, released as `native-vX.Y.Z`
 
 ## [Unreleased]
 
-## [native-v0.8.0] — 2026-11-26
+## [native-v0.8.0] — 2026-12-18
 
-Minor release on top of `native-v0.7.0` (#257). It adds one capability,
-`inject-service-readonly-bind`, advertised by the CLI and the manager image;
+Minor release on top of `native-v0.7.0`. It was prepared on 2026-11-26 (#258)
+but not tagged then, so it also carries the `--runtime apple` work and the
+`leash-entry` fix merged since. It adds one capability,
+`inject-service-readonly-bind`, advertised by the CLI and the manager image.
 `contractVersion` and `minCompatibleContract` are unchanged, so existing callers
-are unaffected. Walk uses it when present and does not require it.
+are unaffected. Walk uses the capability when present and does not require it.
 
 ### Added
+- **`--runtime apple`: agents in an Apple `container` micro-VM on macOS**
+  (Apple silicon, `container` 1.7.0 or later; #261, #263, #264, #266, #267,
+  #269, #270, #275). Each run boots a Linux VM with a leash-built kernel that
+  has the eBPF LSM. `leash --guest-init` is the VM's PID 1, and the Linux
+  native runtime enforces the policy inside it. That covers file open, exec
+  and connect, plus the MITM proxy, without Docker.
+  - The `leash_darwin_arm64.tar.gz` archive ships the guest binary
+    (`leash-linux-arm64`) and the VM kernel, and `scripts/leash-install.sh`
+    installs them into `<prefix>/share/leash`.
+  - `leash doctor` has an `apple` section that boots a probe VM.
+  - The Control UI is reachable from the Mac, and `--open` works.
+  - Run options match the Docker runtime. These pass through or map to
+    `container run`: `-v`, agent-config and `.leash.toml` mounts, `-p`/`-P`
+    (TCP), `--network`, `--cpus`, `--memory`, `--shm-size`, `--pids-limit`,
+    `--container-name` and `--allow-namespaces`.
+  - Options a VM can't support are refused with the reason: `--idmap-volume`,
+    `--inject-service`, `--allow-display`, `--allow-dbus`, `--share-ipc` and
+    UDP ports.
+  - It runs alongside native `--darwin` mode rather than replacing it (#10).
+    See `docs/APPLE-CONTAINER.md`.
+- **Native runtime without systemd** (#264): the native runtime builds the
+  box directly when there's no systemd, which `--guest-init` relies on.
 - **Injected service sockets are bound read-only into containers**
   (`inject-service-readonly-bind`, sixto/walk#281): the container backend
   mounts each `--inject-service` socket directory with `:ro`. The workload
@@ -22,6 +46,18 @@ are unaffected. Walk uses it when present and does not require it.
   A regression test pins that a native caller's `FileOpenReadWrite` forbid on
   the socket directory plus exact ancestor forbids compiles to a mutation
   table denying every replacement path.
+
+### Fixed
+- **`leash-entry` reaps orphaned zombies while it idles as PID 1** (#271,
+  #256): orphaned descendants no longer pile up as zombies in long-running
+  containers.
+- **HTTPS under `--runtime apple` on images without a CA store** (#275):
+  slim images such as `node:22-slim` have no CA store, so leashd's MITM proxy
+  couldn't verify upstream certificates and allowed HTTPS requests timed out.
+  The guest toolbox now ships a CA bundle.
+
+### CI
+- macOS jobs run in disposable VMs on a self-hosted build Mac (#268).
 
 ## [native-v0.7.0] — 2026-11-11
 
