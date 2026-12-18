@@ -1,5 +1,5 @@
 # [Leash](https://leash.strongdm.ai/)
-[![Tests](https://github.com/strongdm/leash/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/strongdm/leash/actions/workflows/tests.yml)
+[![CI](https://github.com/sixtoad/leash/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sixtoad/leash/actions/workflows/ci.yml)
 
 Leash wraps AI coding agents in containers and monitors their activity. You define policies in [Cedar](https://docs.cedarpolicy.com/); Leash enforces them instantly.
 
@@ -7,33 +7,72 @@ Leash wraps AI coding agents in containers and monitors their activity. You defi
 
 ## Requirements
 
-- Docker, Podman, or [OrbStack](https://orbstack.dev/)
-- macOS or Linux (WSL, too!)
+- Linux, macOS, or WSL.
+- A container runtime for the agent:
+  - **Linux:** Docker or Podman, rootful or rootless. Rootless needs the [enforcer daemon](docs/ROOTLESS.md).
+  - **macOS:** Docker Desktop, [OrbStack](https://orbstack.dev/) or Podman. On Apple silicon you can use Apple's [`container`](https://github.com/apple/container) (1.7.0 or later) instead, with `--runtime apple` ([APPLE-CONTAINER.md](docs/APPLE-CONTAINER.md)). `native-v0.7.0` and earlier releases don't include it; until a newer release is out, build from source.
 
 ## Installation
 
-Recommended method is via npm:
+This is the maintained fork of `strongdm/leash`, which is no longer developed.
+The upstream npm package (`@strongdm/leash`) and Homebrew tap (`strongdm/tap`)
+install the old upstream version, not this one.
+
+### Install script (Linux and macOS)
 
 ```bash
-npm install -g @strongdm/leash
+curl -fsSL https://raw.githubusercontent.com/sixtoad/leash/main/scripts/leash-install.sh | bash
 ```
 
-Alternative ways follow:
+It downloads the latest release archive for your OS and CPU from
+[releases](https://github.com/sixtoad/leash/releases) and installs `leash` into
+`~/.local/bin`. Make sure that directory is on your `PATH`.
+- `LEASH_DEST=/usr/local/bin` sets another install directory.
+- `LEASH_TAG=native-v0.7.0` installs a specific release.
 
-Download the latest pre-built release binary from the [releases](https://github.com/strongdm/leash/releases) page.
-
-or if you're on macOS:
+Then check your setup:
 
 ```bash
-brew tap strongdm/tap
-brew install --cask leash-app
+leash doctor
 ```
 
-**macOS Note 1:** This installs a helper app that enables experimental native mode on macOS and also installs the leash formula.
+### Release archive
 
-**macOS Note 2:** If you download Leash from the releases page, you'll need to run `xattr -d com.apple.quarantine leash` after extracting it
+Download `leash_<os>_<arch>.tar.gz` from
+[releases](https://github.com/sixtoad/leash/releases) and check it against
+`checksums.txt`. Then put `leash` on your `PATH`.
+- **Apple silicon:** the archive also holds `leash-linux-arm64` and a
+  `vmlinux-*-leash` kernel, used by `--runtime apple`. Keep them next to `leash`,
+  or in `<prefix>/share/leash` (`~/.local/share/leash` for `~/.local/bin/leash`).
+  The install script puts them there.
+- **Downloaded with a browser on macOS:** run `xattr -d com.apple.quarantine leash`
+  after extracting.
 
-Refer to [MACOS.md](docs/MACOS.md) to learn more about the additional native macOS capabilities.
+### From source
+
+You need Go and Git. The Control UI build uses `pnpm` if you have it, or Docker
+if not.
+
+```bash
+git clone https://github.com/sixtoad/leash.git
+cd leash
+make build-ui build
+```
+
+This builds `bin/leash`. `go install` from this repository does not work: the
+Go module path is still `github.com/strongdm/leash`.
+
+`--runtime apple` also needs the Linux guest binary and the VM kernel. Build
+the binary with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o
+bin/leash-linux-arm64 ./cmd/leash`. Build the kernel with
+`scripts/apple-container/build-kernel.sh` (see
+[APPLE-CONTAINER.md](docs/APPLE-CONTAINER.md)).
+
+### Native macOS mode
+
+Native `--darwin` mode needs `Leash.app` and its two system extensions. A signed
+`Leash.app` is not published for this fork yet. To build and run it yourself,
+see [MACOS.md](docs/MACOS.md) and [MACOS-DEV.md](docs/MACOS-DEV.md).
 
 ### Run your first Leash command
 
