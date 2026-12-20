@@ -261,6 +261,7 @@ docker-ui: precommit ## Build the Control UI using Docker
 	@#      otherwise kills the build.
 	@$(DOCKER) run --rm $(BUILD_CONTAINER_SECURITY_OPTS) \
 	  -e CI=true \
+	  -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
 	  -e PNPM_STORE_DIR=/pnpm/store \
 	  -e HOST_UID=$(shell id -u) -e HOST_GID=$(shell id -g) \
 	  -v "$(CURDIR)/controlui/web:/src:ro" \
@@ -274,11 +275,13 @@ docker-ui: precommit ## Build the Control UI using Docker
 
 .PHONY: build-ui
 build-ui: precommit ## Build the Control UI. Uses local pnpm if available, otherwise falls back to Docker
+	@# n.b. No `corepack enable` here: Node 25+ no longer ships corepack, and any
+	@#      pnpm on PATH switches itself to the `packageManager` pin in
+	@#      controlui/web/package.json (#174).
 	@set -e; \
 	if command -v pnpm >/dev/null 2>&1; then \
 	  echo 'building UI locally with pnpm (via `go generate`)'; \
 	  cd controlui/web; \
-	  corepack enable; \
 	  pnpm install --frozen-lockfile && node scripts/build-if-changed.mjs --out ../../internal/ui/dist; \
 	else \
 	  echo 'pnpm not found; falling back to Docker'; \
