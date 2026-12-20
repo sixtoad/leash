@@ -109,6 +109,22 @@ jobs:
           go install "github.com/cilium/ebpf/cmd/bpf2go@${BPF2GO_VERSION}"
           go install "golang.org/x/tools/cmd/goimports@${GOIMPORTS_VERSION}"
 
+      # The gate VM keeps Docker's classic image store, so a local manager's
+      # image ID survives `docker save | docker load` (release-gate-remote.sh).
+      # Docker 29 runners default to the containerd store, whose IDs differ;
+      # put the runner back on the classic store as well.
+      - name: Docker classic image store
+        run: |
+          sudo python3 - <<'PY'
+          import json, os
+          p = "/etc/docker/daemon.json"
+          cfg = json.load(open(p)) if os.path.exists(p) and os.path.getsize(p) else {}
+          cfg.setdefault("features", {})["containerd-snapshotter"] = False
+          json.dump(cfg, open(p, "w"), indent=2)
+          PY
+          sudo systemctl restart docker
+          docker info --format 'storage driver: {{.Driver}}' | tee /dev/stderr | grep -qx 'storage driver: overlay2'
+
       - uses: docker/setup-qemu-action@v4.4.0
 
       - uses: docker/setup-buildx-action@v4.4.1
