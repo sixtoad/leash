@@ -10,7 +10,7 @@ Leash wraps AI coding agents in containers and monitors their activity. You defi
 - Linux, macOS, or WSL.
 - A container runtime for the agent:
   - **Linux:** Docker or Podman, rootful or rootless. Rootless needs the [enforcer daemon](docs/ROOTLESS.md).
-  - **macOS:** Docker Desktop, [OrbStack](https://orbstack.dev/) or Podman. On Apple silicon you can use Apple's [`container`](https://github.com/apple/container) (1.7.0 or later) instead, with `--runtime apple` ([APPLE-CONTAINER.md](docs/APPLE-CONTAINER.md)). `native-v0.7.0` and earlier releases don't include it; until a newer release is out, build from source.
+  - **macOS:** Docker Desktop, [OrbStack](https://orbstack.dev/) or Podman. On Apple silicon you can use Apple's [`container`](https://github.com/apple/container) (1.7.0 or later) instead, with `--runtime apple` ([APPLE-CONTAINER.md](docs/APPLE-CONTAINER.md)). It ships in releases from `native-v0.8.0` on.
 
 ## Installation
 
@@ -28,7 +28,7 @@ It downloads the latest release archive for your OS and CPU from
 [releases](https://github.com/sixtoad/leash/releases) and installs `leash` into
 `~/.local/bin`. Make sure that directory is on your `PATH`.
 - `LEASH_DEST=/usr/local/bin` sets another install directory.
-- `LEASH_TAG=native-v0.7.0` installs a specific release.
+- `LEASH_TAG=native-v0.8.0` installs a specific release.
 
 Then check your setup:
 
